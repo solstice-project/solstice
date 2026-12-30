@@ -663,12 +663,15 @@ Every read and write is reported to the machine's observers. That is how the fro
 disk activity.
 
 **The workstation function.** The workstation function serves the console on port 0 and the
-printers on the ports after it. A printer is activated on the logical unit after the console's,
-in the order of the printers. What the display sends back goes to the guest as requests the
-function originates. The guest lends the function storage pages. The function writes each
+printers on the ports after it. A printer's station is named by its address, and the guest
+activates it on the logical unit `7 x port + switch setting`, whatever other printers there are:
+the one at 1.0 on 7, the one at 3.0 on 21. What the display sends back goes to the guest as
+requests the function originates. The guest lends the function storage pages. The function writes each
 inbound record into them and announces it. A record's data goes in 512-byte pieces, one page
 and one descriptor each, as the guest's own outbound records carry data. Each inbound request
-asks for a response. Each carries the one form byte that every release takes.
+asks for a response. Each carries the one form byte that every release takes. A request's pages
+are the guest's to read until it answers the request; a record the free pages cannot hold waits
+for an answer, and the function asks for more storage.
 
 **Translations.** Where the licensed internal code accepts only another answer than the RISC IOP
 model gives, the MFIOP translates the request or the answer. The stop block's `cisc` line counts

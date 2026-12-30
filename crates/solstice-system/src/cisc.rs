@@ -2211,8 +2211,13 @@ fn ipl(chassis: &mut Chassis, req: &BootRequest, media: &Media, next: Next, how:
 /// carries its card, the 2617 or the 2625; 11: an IOP's state carries the VPD records the
 /// system wrote to it; 12: the processor's clock carries what the SETTODs have moved the time of
 /// day by; 13: the processor's state no longer carries a TDE halfword per SVL CRE; 14: the
-/// processor's HLIC layout carries the frame-word unit the hand-over set).
-const CISC_STATE_VERSION: u16 = 15;
+/// processor's HLIC layout carries the frame-word unit the hand-over set; 16: the workstation
+/// function's state carries the lent pages of the inbound requests not yet completed).
+const CISC_STATE_VERSION: u16 = 16;
+
+/// The versions a resume and the offline reader read: 15 (v0.6.0 and v0.6.1) differs only in the
+/// workstation function's state, which reads it ([`solstice_machine_impi::mfiop::HELD_PAGES_STATE_VERSION`]).
+const CISC_STATE_VERSIONS_READ: [u16; 2] = [15, CISC_STATE_VERSION];
 
 /// The sections a CISC snapshot carries, in order; a resume reads every one.  `CENS` is the
 /// wait census (`solstice_machine_impi::Census`), the machine's record of the processor's run.
@@ -2227,10 +2232,12 @@ fn restore(cpu: &mut added::Processor, chassis: &mut Chassis, p: &solstice_forma
     if let Some(x) = p.sections.iter().find(|s| !CISC_SECTIONS.contains(&s.tag.as_str())) {
         return Err(format!("the state carries a section {} the CISC machine does not (a RISC machine's state?)", x.tag));
     }
-    let sec = |tag: &str| -> Result<solstice_formats::state::Reader<'_>, String> { p.require(tag).and_then(|s| s.reader(&[CISC_STATE_VERSION])).map_err(|e| e.to_string()) };
+    let sec = |tag: &str| -> Result<solstice_formats::state::Reader<'_>, String> { p.require(tag).and_then(|s| s.reader(&CISC_STATE_VERSIONS_READ)).map_err(|e| e.to_string()) };
     solstice_machine_impi::snapshot::load(cpu, &mut sec("IMPI")?).map_err(|e| format!("IMPI: {e}"))?;
     solstice_machine_impi::census(cpu.observer()).load(&mut sec("CENS")?).map_err(|e| format!("CENS: {e}"))?;
-    let mut r = sec("CBUS")?;
+    sec("CBUS")?; // its version checked
+    let bus = p.require("CBUS").map_err(|e| e.to_string())?;
+    let mut r = solstice_formats::state::Reader::with_layout(bus.payload, "section CBUS", bus.version);
     cpu.bus_mut().ok_or("the bus is not there")?.load_state(&mut r).map_err(|e| format!("CBUS: {e}"))?;
     r.finish().map_err(|e| format!("CBUS: {e}"))?;
     let mut r = sec("SP__")?;
@@ -2272,7 +2279,7 @@ impl Run<'_> {
 
     /// The state [`Run::save_run`] wrote.
     fn load_run(&mut self, p: &solstice_formats::state::Parsed) -> Result<(), String> {
-        let mut r = p.require("CRUN").and_then(|s| s.reader(&[CISC_STATE_VERSION])).map_err(|e| e.to_string())?;
+        let mut r = p.require("CRUN").and_then(|s| s.reader(&CISC_STATE_VERSIONS_READ)).map_err(|e| e.to_string())?;
         let e = |e: solstice_formats::state::StateError| format!("CRUN: {e}");
         self.chassis.ipl_number = r.u32().map_err(e)?;
         self.panel.last_src = r.get().map_err(e)?;
@@ -2581,14 +2588,14 @@ fn report_lines(package: &Path, what: Offline) -> Result<String, String> {
     let manifest = get("manifest.json").ok_or_else(|| format!("{}: no manifest.json -- not a solstice package", package.display()))?;
     let v = solstice_formats::json::parse(&String::from_utf8_lossy(&manifest)).map_err(|e| format!("manifest.json: {e}"))?;
     // the System/38's state carries the same processor and census sections, at its own version
-    let version = match crate::snapshot::Manifest::of(&v)?.machine_kind {
-        crate::snapshot::MachineKind::Cisc => CISC_STATE_VERSION,
-        crate::snapshot::MachineKind::S38 => crate::s38::S38_STATE_VERSION,
+    let versions: &[u16] = match crate::snapshot::Manifest::of(&v)?.machine_kind {
+        crate::snapshot::MachineKind::Cisc => &CISC_STATE_VERSIONS_READ,
+        crate::snapshot::MachineKind::S38 => &[crate::s38::S38_STATE_VERSION],
         crate::snapshot::MachineKind::Risc => return Err(format!("{}: not a CISC machine's or a System/38's snapshot (the offline reader reads those)", package.display())),
     };
     let state = get("machine.state").ok_or_else(|| format!("{}: no machine.state", package.display()))?;
     let p = solstice_formats::state::Parsed::parse(&state).map_err(|e| format!("machine.state: {e}"))?;
-    let sec = |tag: &str| p.require(tag).and_then(|s| s.reader(&[version])).map_err(|e| format!("{tag}: {e}"));
+    let sec = |tag: &str| p.require(tag).and_then(|s| s.reader(versions)).map_err(|e| format!("{tag}: {e}"));
     let cpu = solstice_machine_impi::snapshot::offline(&mut sec("IMPI")?).map_err(|e| format!("IMPI: {e}"))?;
     let census = solstice_machine_impi::Census::default();
     census.load(&mut sec("CENS")?).map_err(|e| format!("CENS: {e}"))?;
@@ -2631,6 +2638,18 @@ mod tests {
         assert_eq!(super::Offline::of(&w("tde 061400")), super::Offline::Inspect("tde 061400".into()));
         assert_eq!(super::Offline::of(&w("dis 800000070C64 4")), super::Offline::Inspect("dis 800000070C64 4".into()));
         assert_eq!(super::Offline::of(&w("tasks now")), super::Offline::Inspect("tasks now".into()));
+    }
+
+    /// The run routes a printer's output by its station's LU, the MFIOP attaches the printer on
+    /// its own reckoning of it: the two are the same at every address.
+    #[test]
+    fn a_printer_s_output_is_routed_by_the_lu_the_mfiop_attaches_it_on() {
+        for port in 0..8 {
+            for switch in 0..7 {
+                let address = crate::twinax::Address::new(port.into(), switch.into()).unwrap();
+                assert_eq!(address.lu(), crate::twinax::Lu::from(solstice_machine_impi::mfiop::station_lu(port, switch)), "{address}");
+            }
+        }
     }
 
     /// The system VPD areas real machines' stores kept (SP 0x0A18..0x0A46): a V3R2 A02 installed

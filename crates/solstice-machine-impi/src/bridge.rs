@@ -450,8 +450,8 @@ impl CiscBus {
     }
 
     /// A message to the workstation function: STORAGE AVAILABLE (C0 07) lends it pages for its
-    /// inbound records; the rest it answers itself, each answer and the messages it sends after
-    /// it posted.
+    /// inbound records, and the system's answer to an inbound request frees that request's; the
+    /// rest it answers itself, each answer and the messages it sends after it posted.
     fn workstation_message(&mut self, port: u8, unit: u8, data: &[u8; 12], step: Step, io: &mut dyn BusIo) {
         let Some(w) = self.wsc.as_mut() else { return };
         if port == TRANSPORT_CLASS && Form::of(data[3]) == Form::StorageAvailable && w.inbound.router.serves() {
@@ -460,10 +460,22 @@ impl CiscBus {
             let real = io.real();
             let a = be32(&data[4..8]) as usize;
             let n = real.get(a + 4..a + 6).map_or(0, be16) as usize;
-            w.inbound.pages = (0..n.min(16)).filter_map(|i| real.get(a + 8 + 4 * i..a + 12 + 4 * i).map(be32)).collect();
+            // the pages lent join those lent before, as the LAN IOP's do
+            let lent: Vec<u32> = (0..n.min(16)).filter_map(|i| real.get(a + 8 + 4 * i..a + 12 + 4 * i).map(be32)).collect();
+            for p in &lent {
+                if !w.inbound.pages.contains(p) {
+                    w.inbound.pages.push(*p);
+                }
+            }
             w.inbound.storage_asked = false;
-            let pages = w.inbound.pages.iter().map(|p| format!("{p:06x}")).collect::<Vec<_>>().join(" ");
+            let pages = lent.iter().map(|p| format!("{p:06x}")).collect::<Vec<_>>().join(" ");
             self.line(format!("WS| step {step} storage available (status {:02x}): SLCB {a:06x}, pages {pages}", data[2]));
+            self.deliver_outbox(io);
+            return;
+        }
+        if port == TRANSPORT_CLASS && w.inbound.answered(data[3], be32(&data[4..8])) {
+            // the request's pages are free again: the records that waited for them go
+            self.line(format!("WS| step {step} the system's answer to an inbound request: {}", hex(data)));
             self.deliver_outbox(io);
             return;
         }
@@ -651,29 +663,31 @@ impl CiscBus {
         if w.outbox.is_empty() {
             return;
         }
-        if w.pages.len() < 3 {
-            if !w.storage_asked {
-                w.storage_asked = true;
-                let d = [0, 1, 0, STORAGE_REQUEST, 0, 0, 0x10, 0, 0, 0, 0x02, 0];
-                io.post(step + IOP_REPLY_STEPS, Inbound::Message { unit: 0, function: STORAGE_REQUEST, src: src_code(TRANSPORT_CLASS), ua: unit & 0x1F, data: Some(d) });
-                let l = format!("WS| step {step} storage request (C0 06) for {} inbound record(s)", w.outbox.len());
-                self.line(l);
-            }
-            return;
-        }
         let to = InboundTarget { queue, unit, conn };
         let mut lines = Vec::new();
         let mut records = std::mem::take(&mut w.outbox).into_iter();
         while let Some(r) = records.next() {
-            // a record needs its own page, its reply's, and one a piece: one the pool cannot
-            // hold waits, with those after it, for the storage the system lends next
-            let need = 2 + piu_pieces(&r.buffer);
-            if need > w.pages.len() {
-                lines.push(format!("WS| step {step} an inbound record needs {need} storage pages, the pool has {}: it waits for more", w.pages.len()));
+            // a record needs its own page, its reply's, and one a piece, none of them one the
+            // system still reads (written for a request it has not completed): a record the free
+            // pages cannot hold waits, with those after it, for a completion or for more storage
+            let busy = w.held.values().flatten().copied().collect();
+            let Some((pages, next)) = free_pages(&w.pages, w.next_page, &busy, 2 + piu_pieces(&r.buffer)) else {
                 w.outbox = std::iter::once(r).chain(records).collect();
+                if !w.storage_asked {
+                    w.storage_asked = true;
+                    let d = [0, 1, 0, STORAGE_REQUEST, 0, 0, 0x10, 0, 0, 0, 0x02, 0];
+                    io.post(step + IOP_REPLY_STEPS, Inbound::Message { unit: 0, function: STORAGE_REQUEST, src: src_code(TRANSPORT_CLASS), ua: unit & 0x1F, data: Some(d) });
+                    lines.push(format!(
+                        "WS| step {step} storage request (C0 06) for {} inbound record(s), the system holds {} of the {} pages lent",
+                        w.outbox.len(),
+                        busy.len(),
+                        w.pages.len()
+                    ));
+                }
                 break;
-            }
-            deliver_record(w, &r.buffer, to, step, io, &mut lines);
+            };
+            w.next_page = next;
+            deliver_record(w, &r.buffer, pages, to, step, io, &mut lines);
         }
         for l in lines {
             self.line(l);
@@ -908,11 +922,11 @@ fn piu_pieces(buffer: &[u8]) -> usize {
 }
 
 /// One inbound record (`buffer`: RISC's, its 12-byte 4d10 block at `+0x1C`, the PIU's length at
-/// `+0x2A`, the PIU from `+0x2C`) into the pages `w` was lent, and its F0 message posted.  The
-/// record: `LLLL 0001 <the system's connection id> 10000080 <id> 0 <reply real>`, `3000 000c` +
+/// `+0x2A`, the PIU from `+0x2C`) into `pages` (its own, its reply's, one a piece of the PIU),
+/// held until the system answers it, and its F0 message posted.  The record: `LLLL 0001 <the system's connection id> 10000080 <id> 0 <reply real>`, `3000 000c` +
 /// the 4d10 block, then a `6800 LLLL <data real>` descriptor per piece (the form and the routing
 /// inferred from the licensed internal code's use).
-fn deliver_record(w: &mut ConsoleInbound, buffer: &[u8], to: InboundTarget, step: Step, io: &mut dyn BusIo, lines: &mut Vec<String>) {
+fn deliver_record(w: &mut ConsoleInbound, buffer: &[u8], pages: Vec<u32>, to: InboundTarget, step: Step, io: &mut dyn BusIo, lines: &mut Vec<String>) {
     let b = buffer;
     if b.len() < 0x2C {
         return;
@@ -920,18 +934,15 @@ fn deliver_record(w: &mut ConsoleInbound, buffer: &[u8], to: InboundTarget, step
     let block = b[0x1C..0x28].to_vec();
     let dl = be16(&b[0x2A..0x2C]) as usize;
     let piu = b[0x2C..(0x2C + dl).min(b.len())].to_vec();
-    let n = w.pages.len();
     // the PIU in 512-byte pieces, one storage page and one 6800 descriptor each, as the
-    // system's own outbound records carry data (the caller has seen the pool holds them)
+    // system's own outbound records carry data (the caller took them)
     let pieces: Vec<&[u8]> = if piu.len() <= PIU_PIECE { vec![&piu[..]] } else { piu.chunks(PIU_PIECE).collect() };
     let k = pieces.len();
-    let (rec_at, reply_at) = (w.pages[w.next_page % n], w.pages[(w.next_page + 1) % n]);
-    let data_pages: Vec<u32> = (0..k).map(|i| w.pages[(w.next_page + 2 + i) % n]).collect();
+    let (rec_at, reply_at, data_pages) = (pages[0], pages[1], &pages[2..]);
     let data_at = data_pages[0];
-    w.next_page += 2 + k;
     let rid = w.next_rid;
     w.next_rid += 1;
-    let rec = inbound_record(to.conn, rid, reply_at, &block, &pieces, &data_pages);
+    let rec = inbound_record(to.conn, rid, reply_at, &block, &pieces, data_pages);
     io.dma(RealAddress::new(rec_at), &rec);
     for (piece, &at) in pieces.iter().zip(data_pages.iter()) {
         io.dma(RealAddress::new(at), piece);
@@ -947,6 +958,7 @@ fn deliver_record(w: &mut ConsoleInbound, buffer: &[u8], to: InboundTarget, step
     m[8..12].copy_from_slice(&to.conn.to_be_bytes());
     io.post(step + IOP_REPLY_STEPS * (k as u64 + 1), Inbound::Request { queue: to.queue, bus: 0, ua: to.unit & 0x1F, src: src_code(TRANSPORT_CLASS), data: m });
     lines.push(format!("WS| step {step} inbound request {rid} at {rec_at:06x} (data {data_at:06x}): PIU {}", hex(&piu)));
+    w.held.insert(rid, pages);
 }
 
 /// The inbound request record (see [`deliver_record`]).
@@ -1102,6 +1114,130 @@ mod tests {
         assert!(mfiop.contiguous_requests && w.contiguous_requests);
         assert!(mfiop.station_keyboard_vpd && w.station_keyboard_vpd);
         assert_eq!(bus.wsc_unit, Some(super::WSC_CARD));
+    }
+
+    /// Main store and what the bus posted, for the inbound path.
+    struct Store {
+        real: Vec<u8>,
+        posted: Vec<super::Inbound>,
+    }
+
+    impl super::BusIo for Store {
+        fn steps(&self) -> super::Step {
+            super::Step(1)
+        }
+        fn time(&self) -> u64 {
+            0
+        }
+        fn translate(&mut self, _: super::VirtualAddress) -> Result<super::RealAddress, solstice_cpu_impi::system::Access> {
+            Ok(super::RealAddress::new(0))
+        }
+        fn read(&mut self, _: super::VirtualAddress, n: usize) -> Result<Vec<u8>, solstice_cpu_impi::system::Access> {
+            Ok(vec![0; n])
+        }
+        fn write(&mut self, _: super::VirtualAddress, _: &[u8]) -> Result<(), solstice_cpu_impi::system::Access> {
+            Ok(())
+        }
+        fn real(&self) -> &[u8] {
+            &self.real
+        }
+        fn dma(&mut self, real: super::RealAddress, data: &[u8]) {
+            self.real[real.index()..real.index() + data.len()].copy_from_slice(data);
+        }
+        fn post(&mut self, _: super::Step, what: super::Inbound) {
+            self.posted.push(what);
+        }
+        fn complete(&mut self, _: super::Inbound) -> Result<(), solstice_cpu_impi::system::Access> {
+            Ok(())
+        }
+        fn suspend(&mut self, _: super::VirtualAddress) -> Result<super::Suspended, solstice_cpu_impi::system::Access> {
+            Ok(super::Suspended::Running)
+        }
+        fn tracing(&self) -> bool {
+            false
+        }
+        fn event(&mut self, _: &str) {}
+        fn look_at(&mut self, _: super::Step) {}
+        fn step_at(&self, _: u64) -> super::Step {
+            super::Step(1)
+        }
+        fn end_lap(&mut self) {}
+    }
+
+    /// The console and two printers activated by one request: three records go up at once, and
+    /// the eight pages V2R3 lends hold two.  The third waits for one of them to be completed; it
+    /// used to be written over the first, still unread, and V2R3 ended the IPL.
+    #[test]
+    fn an_inbound_record_waits_rather_than_overwrite_one_the_system_has_not_completed() {
+        use crate::mfiop::{Function, LoadSource, MfiopDeclaration, Part, Router, WSC_IOP_PART};
+        use std::sync::{Arc, Mutex};
+        let sp = Arc::new(Mutex::new(solstice_sp::ServiceProcessor::new(solstice_sp::SpDeclaration { clock: None })));
+        let decl = MfiopDeclaration {
+            function: Function::Mfiop,
+            iop: Part::new(crate::MFIOP_PART.0, crate::MFIOP_PART.1),
+            tape: None,
+            disks: Vec::new(),
+            console: Some(Part::new("3477", "0FC")),
+            workstation: Part::new(WSC_IOP_PART.0, WSC_IOP_PART.1),
+            printers: Vec::new(),
+            load_source: LoadSource::Tape,
+            card_serial: None,
+            console_serial: None,
+            lan: None,
+        };
+        let mut bus = super::CiscBus::new(sp, &[], &decl, false).unwrap();
+        bus.wsc_unit = Some(super::WSC_CARD);
+        let mut io = Store { real: vec![0; 0x4000], posted: Vec::new() };
+        // the SLCB: eight 512-byte pages
+        let (slcb, pool) = (0x100usize, (0..8u32).map(|i| 0x1000 + 0x200 * i).collect::<Vec<_>>());
+        io.real[slcb + 4..slcb + 8].copy_from_slice(&[0, 8, 2, 0]);
+        for (i, p) in pool.iter().enumerate() {
+            io.real[slcb + 8 + 4 * i..slcb + 12 + 4 * i].copy_from_slice(&p.to_be_bytes());
+        }
+        // +RSP(ACTLU) of LU 7, LU 21 and the console
+        let piu = |lsid: u8| [0x3d, lsid, 0xeb, 0x80, 0, 0x0d, 1, 1, 0, 0x84, 0, 0, 0];
+        let w = &mut bus.wsc.as_mut().unwrap().inbound;
+        w.router = Router::Learnt(super::VirtualAddress::new(0x1234));
+        w.console_local = Some(0x39788f);
+        for lsid in [0x47, 0x55, 0x40] {
+            let mut buffer = vec![0u8; 0x2C];
+            buffer[0x2B] = 13;
+            buffer.extend(piu(lsid));
+            w.outbox.push(solstice_bus::ioa::InboundRecord { buffer, ..Default::default() });
+        }
+        // the records announced since the last look, each read back from main store as the system
+        // reads it: its id, its address, its PIU
+        let announced = |io: &mut Store| -> Vec<(u32, u32, Vec<u8>)> {
+            let at: Vec<u32> = io.posted.drain(..).filter_map(|p| if let super::Inbound::Request { data, .. } = p { Some(super::be32(&data[4..8])) } else { None }).collect();
+            let word = |a: u32| super::be32(&io.real[a as usize..a as usize + 4]);
+            at.iter().map(|&a| (word(a + 0xC), a, io.real[word(a + 0x2C) as usize..][..13].to_vec())).collect()
+        };
+        let mut lend = [0u8; 12];
+        lend[3] = 0x07;
+        lend[4..8].copy_from_slice(&(slcb as u32).to_be_bytes());
+        bus.deliver_outbox(&mut io);
+        assert!(announced(&mut io).is_empty(), "storage is asked for first");
+        bus.workstation_message(super::TRANSPORT_CLASS, super::WSC_CARD, &lend, super::Step(1), &mut io);
+        let sent = announced(&mut io);
+        assert_eq!(sent.iter().map(|s| s.2.clone()).collect::<Vec<_>>(), [piu(0x47).to_vec(), piu(0x55).to_vec()], "both as written");
+        assert_eq!(bus.wsc.as_ref().unwrap().inbound.outbox.len(), 1, "the console's waits");
+        // the system completes the first (C0 42, its id at +4): the third goes, the second as it was
+        let mut done = [0u8; 12];
+        done[3] = 0x42;
+        done[4..8].copy_from_slice(&sent[0].0.to_be_bytes());
+        bus.workstation_message(super::TRANSPORT_CLASS, super::WSC_CARD, &done, super::Step(1), &mut io);
+        let third = announced(&mut io);
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[0].2, piu(0x40));
+        let w = &mut bus.wsc.as_mut().unwrap().inbound;
+        assert!(w.outbox.is_empty());
+        assert_eq!(w.held.keys().copied().collect::<Vec<_>>(), [sent[1].0, third[0].0]);
+        assert!(w.held[&sent[1].0].iter().all(|p| !w.held[&third[0].0].contains(p)), "no page is in two requests");
+        // a record the system refuses (C0 82) is named by its address; an id not held is nobody's
+        assert!(!w.answered(0x42, 99));
+        assert!(w.answered(0x82, sent[1].1));
+        assert!(w.answered(0xC2, third[0].0));
+        assert!(w.held.is_empty());
     }
 
     #[test]

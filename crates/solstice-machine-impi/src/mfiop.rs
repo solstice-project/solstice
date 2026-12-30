@@ -955,6 +955,10 @@ impl solstice_formats::state::State for Router {
     }
 }
 
+/// The version of the CISC machine's state from which an IOP's inbound path carries the pages of
+/// the requests not yet completed ([`ConsoleInbound::held`]).
+pub const HELD_PAGES_STATE_VERSION: u16 = 16;
+
 /// The console's inbound path: the records the workstation function's RISC controller composes
 /// go to the system as IOP-originated IPCF requests, written into pages the system lends the
 /// unit (`CiscBus::deliver_outbox`).
@@ -974,11 +978,27 @@ pub struct ConsoleInbound {
     pub next_rid: u32,
     /// The system's id of the console connection (the OPEN's local id).
     pub console_local: Option<u32>,
+    /// The lent pages each request the system has not completed was written in (record, reply,
+    /// data), by request id: the system's to read until then.  The workstation function's; the
+    /// LAN IOP keeps its own ([`Awaiting::pages`]).
+    pub held: BTreeMap<u32, Vec<u32>>,
 }
 
 impl ConsoleInbound {
     fn new(console: bool) -> ConsoleInbound {
         ConsoleInbound { router: if console { Router::Unlearnt } else { Router::NoConsole }, next_rid: 1, ..Default::default() }
+    }
+
+    /// Take the system's answer to an inbound request, whose pages are then free again: a
+    /// completion (`02`, `42`, or `C2` in error) names the request's id at +4, a refusal of the
+    /// record itself (`82`) the record's address.  `false`: not an answer to one of them.
+    pub fn answered(&mut self, function: u8, word: u32) -> bool {
+        let rid = match function {
+            0x02 | 0x42 | 0xC2 => Some(word),
+            0x82 => self.held.iter().find(|(_, pages)| pages.first() == Some(&word)).map(|(rid, _)| *rid),
+            _ => None,
+        };
+        rid.is_some_and(|rid| self.held.remove(&rid).is_some())
     }
 
     fn save_state(&self, w: &mut Writer) {
@@ -989,6 +1009,7 @@ impl ConsoleInbound {
         w.u64(self.next_page as u64);
         w.u32(self.next_rid);
         w.put(&self.console_local);
+        w.put(&self.held);
     }
 
     fn load_state(&mut self, r: &mut Reader) -> Result<(), StateError> {
@@ -999,6 +1020,9 @@ impl ConsoleInbound {
         self.next_page = r.u64()? as usize;
         self.next_rid = r.u32()?;
         self.console_local = r.get()?;
+        if r.layout().map_or(true, |v| v >= HELD_PAGES_STATE_VERSION) {
+            self.held = r.get()?;
+        }
         Ok(())
     }
 }
@@ -1088,6 +1112,13 @@ impl Mfiop {
         }
         self.served = r.get()?;
         self.inbound.load_state(r)?;
+        if self.function == Function::Workstation && r.layout().is_some_and(|v| v < HELD_PAGES_STATE_VERSION) {
+            // an older state does not say which lent pages the system has still to read: none is
+            // written again, and the next record asks for storage of its own
+            self.inbound.held.clear();
+            self.inbound.pages.clear();
+            self.inbound.next_page = 0;
+        }
         let acme: Option<AcmePort> = r.get()?;
         if acme.is_some() != self.acme.is_some() {
             return Err(r.error(&format!("the LAN IOP's port is {} here and {} in the state", if self.acme.is_some() { "declared" } else { "absent" }, if acme.is_some() { "present" } else { "absent" })));
@@ -2283,6 +2314,49 @@ mod tests {
         }
     }
 
+    /// A state of version 15 (v0.6.1's) holds no pages of requests in flight: it is read, and its
+    /// lent pages are let go, since one of them may be a request's the system has yet to read.
+    /// The records waiting, the request ids and the router go on.
+    #[test]
+    fn a_state_from_before_the_held_pages_is_read_and_its_lent_pages_let_go() {
+        let d = workstation(Part::new("3477", "0FC"), Vec::new());
+        let mut m = Mfiop::new(&d).unwrap();
+        m.lines.clear();
+        m.inbound.router = Router::Learnt(VirtualAddress::new(0x1234));
+        m.inbound.pages = vec![0x1000, 0x1200, 0x1400];
+        m.inbound.next_page = 3;
+        m.inbound.next_rid = 7;
+        m.inbound.outbox = vec![solstice_bus::ioa::InboundRecord { buffer: vec![1, 2, 3], ..Default::default() }];
+        let state = |m: &Mfiop| {
+            let mut w = Writer::new();
+            m.save_state(&mut w).unwrap();
+            w.into_bytes()
+        };
+        // the older state is today's without the map: the count of an empty one, cut out where
+        // the inbound path ends
+        let (empty, mut inbound) = (state(&m), Writer::new());
+        m.inbound.save_state(&mut inbound);
+        let inbound = inbound.into_bytes();
+        let mut none = Writer::new();
+        none.put(&BTreeMap::<u32, Vec<u32>>::new());
+        let none = none.into_bytes().len();
+        let end = empty.windows(inbound.len()).position(|w| w == inbound).unwrap() + inbound.len();
+        let old = [&empty[..end - none], &empty[end..]].concat();
+        let mut back = Mfiop::new(&d).unwrap();
+        let mut r = Reader::with_layout(&old, "test", HELD_PAGES_STATE_VERSION - 1);
+        back.load_state(&mut r).unwrap();
+        r.finish().unwrap();
+        assert!(back.inbound.pages.is_empty() && back.inbound.held.is_empty());
+        assert_eq!((back.inbound.router, back.inbound.next_rid, back.inbound.outbox.len()), (m.inbound.router, 7, 1));
+        // today's state keeps both
+        m.inbound.held.insert(6, vec![0x1000, 0x1200, 0x1400]);
+        let now = state(&m);
+        let mut r = Reader::with_layout(&now, "test", HELD_PAGES_STATE_VERSION);
+        back.load_state(&mut r).unwrap();
+        r.finish().unwrap();
+        assert_eq!((&back.inbound.pages, &back.inbound.held), (&m.inbound.pages, &m.inbound.held));
+    }
+
     /// Sys Req and Attn go to the console's controller, which refuses them of a station that
     /// is not up yet; another key is none of its, and the MFIOP proper has no controller.
     #[test]
@@ -2621,6 +2695,20 @@ mod tests {
         assert_eq!(&t[4 + 32 * 3..][8..12], &[0xF3, 0xF8, 0xF1, 0xF2], "'3812'");
         assert_eq!(m.printers, vec![0x0100_00FF]);
         assert_eq!((station_key(0, 0), station_lu(1, 0), station_lu(2, 3)), (CONSOLE_KEY, 7, 17));
+    }
+
+    /// Each printer is attached on its address's LU whatever its place in the declaration: the
+    /// controller answered V2R3's ACTLU of the printer at 3.0 (LU 21) "no device" when the
+    /// printers were attached on 1, 2, ....
+    #[test]
+    fn printers_are_attached_on_their_addresses_lus_not_their_places() {
+        let at = |port, switch| Printer { port, switch, part: Part::new("3812", "001") };
+        let m = Mfiop::new(&workstation(Part::new("3477", "0FC"), vec![at(3, 0), at(1, 0), at(2, 3)])).unwrap();
+        let ws = m.workstation.as_ref().unwrap();
+        let mut lus: Vec<u8> = ws.stations().iter().filter(|s| s.printer).map(|s| s.lu).collect();
+        lus.sort_unstable();
+        assert_eq!(lus, [7, 17, 21]);
+        assert_eq!(m.printers, [0x0300_00FF, 0x0100_00FF, 0x0203_00FF]);
     }
 
     /// The RST: the IOP (FFFFFFFF, flags 80), the tape's controller (00FFFFFF) and the tape

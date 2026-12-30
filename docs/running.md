@@ -1416,7 +1416,9 @@ inbound records said which are refused ones sent again, and before the answers h
 maintenance messages were kept) is read at version 1 and saved again at
 version 1 for that comparison; records it holds as sent again are read as never posted, so a
 refusal that comes back late on their connection, before they have gone, can be queued ahead of
-them.  With the clock on instructions (`[clock] source = "instructions"`) and
+them.  A CISC snapshot whose sections are version 15 (taken by v0.6.0 or v0.6.1) is read too: the
+storage pages the system had lent the workstation function are let go, and it asks for others.
+With the clock on instructions (`[clock] source = "instructions"`) and
 no operator input, a resumed run is the uninterrupted run instruction for instruction.  The
 run's counters go on from the state's, so the end-of-run CALLOUTS block counts the machine's
 whole life; a resumed run adds a line with its own callouts since the resume.  A TN5250 client

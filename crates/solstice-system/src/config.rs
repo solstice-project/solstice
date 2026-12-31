@@ -1263,7 +1263,7 @@ pub fn default_chassis() -> ChassisConfig {
     c
 }
 
-/// A CISC chassis the machine models: a 9402 or 9404 whose MFIOP holds its disk units and tape.
+/// A CISC chassis the machine models: a 9401, 9402 or 9404 whose MFIOP holds its disk units and tape.
 /// The A02, F02 and 200 are V3R2's (the install tape's model table lists A02, F02, and 00B for
 /// the 9404-200).  The A02 and F02 differ in their name, their processor feature and whether
 /// Restore LIC asks them for the model-unique LIC tape; their MFIOP, units and main-store sizes
@@ -1271,6 +1271,7 @@ pub fn default_chassis() -> ChassisConfig {
 /// The 9404-200 uses processor feature 2030 (pseudomodel `00B`), MFIOP 917B-001, a 6606-030 disk
 /// unit, a 6378-001 tape unit at bus position 07, and 8, 16 or 24 MB of main store.  The F04 and
 /// the D02 are OS/400 V2 systems, each with its own MFIOP card, disk unit and tape unit.
+/// P02 and P03 are experimental identities with observed MULIC keys and provisional device profiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CiscModel {
     /// The default: its install from a blank load source asks for no model-unique LIC tape.
@@ -1278,6 +1279,10 @@ pub enum CiscModel {
     F02,
     /// A V2R3 system: MFIOP 9143-001, a 6104-030 disk unit, a 6343-001 tape unit.
     F04,
+    /// Experimental 9401-P02 identity, using the F04 device profile.
+    P02,
+    /// Experimental 9401-P03 identity, using the 917B device profile.
+    P03,
     /// A V2R1 system: MFIOP 9146-001, 6103-030 disk units, a 6341-001 tape unit, a 2638
     /// workstation function.
     D02,
@@ -1294,7 +1299,7 @@ pub enum CiscModel {
 }
 
 impl CiscModel {
-    pub const ALL: [CiscModel; 6] = [CiscModel::A02, CiscModel::F02, CiscModel::F04, CiscModel::D02, CiscModel::B10, CiscModel::M200];
+    pub const ALL: [CiscModel; 8] = [CiscModel::A02, CiscModel::F02, CiscModel::F04, CiscModel::P02, CiscModel::P03, CiscModel::D02, CiscModel::B10, CiscModel::M200];
     /// The model the machine takes when nothing names one.  A machine directory's chassis.toml
     /// names its own model, so this changes no machine already declared.
     pub const DEFAULT: CiscModel = CiscModel::A02;
@@ -1309,6 +1314,8 @@ impl CiscModel {
             CiscModel::A02 => "A02",
             CiscModel::F02 => "F02",
             CiscModel::F04 => "F04",
+            CiscModel::P02 => "P02",
+            CiscModel::P03 => "P03",
             CiscModel::D02 => "D02",
             CiscModel::B10 => "B10",
             CiscModel::M200 => "200",
@@ -1316,12 +1323,13 @@ impl CiscModel {
     }
 
     /// The model's 4-character machine type, as the service processor's system VPD and
-    /// non-volatile store carry it (`"9402"` or `"9404"`).  B10 stays `"9402"` for now so
+    /// non-volatile store carry it (`"9401"`, `"9402"` or `"9404"`).  B10 stays `"9402"` for now so
     /// existing B10 machine directories keep their type until a dedicated B10 PR changes it.
     pub const fn machine_type(self) -> &'static str {
         match self {
             CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 | CiscModel::B10 => "9402",
             CiscModel::M200 => "9404",
+            CiscModel::P02 | CiscModel::P03 => "9401",
         }
     }
 
@@ -1334,6 +1342,8 @@ impl CiscModel {
             CiscModel::A02 => "A02 ",
             CiscModel::F02 => "F02 ",
             CiscModel::F04 => "F04 ",
+            CiscModel::P02 => "P02 ",
+            CiscModel::P03 => "P03 ",
             CiscModel::D02 => "D02 ",
             CiscModel::B10 => "B10 ",
             CiscModel::M200 => " 200",
@@ -1342,10 +1352,13 @@ impl CiscModel {
 
     /// The distinct 3-character pseudomodel used for VLIC model-table (`818002F0`) and extended
     /// model-feature table (`818002F1`) lookup when different from [`CiscModel::name`]: `"00B"`
-    /// for the 9404-200 feature 2030, `None` for models looked up under their own name.
+    /// for the 9404-200 feature 2030, `F04` for the P02 and `00E` for the P03 (experimental),
+    /// `None` for models looked up under their own name.
     pub const fn pseudomodel(self) -> Option<&'static str> {
         match self {
             CiscModel::M200 => Some("00B"),
+            CiscModel::P02 => Some("F04"),
+            CiscModel::P03 => Some("00E"),
             CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 | CiscModel::B10 => None,
         }
     }
@@ -1355,11 +1368,18 @@ impl CiscModel {
     pub const fn feature(self) -> &'static str {
         match self {
             CiscModel::A02 => "25A0",
-            // the F04's and the D02's own features are not known: they carry the F02's
+            // Keep the established F04/D02 default; F04 also accepts 2534.
             CiscModel::F02 | CiscModel::F04 | CiscModel::D02 => "2584",
             CiscModel::B10 => "2508",
             CiscModel::M200 => "2030",
+            CiscModel::P02 => "2583",
+            CiscModel::P03 => "2031",
         }
+    }
+
+    /// Whether the declared processor feature is accepted for this model.
+    pub fn takes_feature(self, feature: &str) -> bool {
+        feature == self.feature() || (self == CiscModel::F04 && feature == "2534")
     }
 
     /// The control-store load id the system VPD holds, where the model's is known: the B10's is
@@ -1373,6 +1393,8 @@ impl CiscModel {
         match self {
             CiscModel::B10 => Some(0x8174_0110),
             CiscModel::M200 => Some(0x8480_0030),
+            CiscModel::P02 => Some(0x8180_00E1),
+            CiscModel::P03 => Some(0x8480_0015),
             CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 => None,
         }
     }
@@ -1394,8 +1416,8 @@ impl CiscModel {
     /// D02, OS/400 V2, a distribution tape or a SAVSYS cartridge.
     pub const fn install_tape(self) -> (&'static str, &'static str) {
         match self {
-            CiscModel::A02 | CiscModel::F02 | CiscModel::M200 => ("os400_v3r2master.tap", "the V3R2 master tape"),
-            CiscModel::F04 | CiscModel::D02 => ("v2dist.tap", "an OS/400 V2 distribution tape or SAVSYS cartridge"),
+            CiscModel::A02 | CiscModel::F02 | CiscModel::M200 | CiscModel::P03 => ("os400_v3r2master.tap", "the V3R2 master tape"),
+            CiscModel::F04 | CiscModel::P02 | CiscModel::D02 => ("v2dist.tap", "an OS/400 V2 distribution tape or SAVSYS cartridge"),
             CiscModel::B10 => ("v1savsys.tap", "an OS/400 V1R1 SAVSYS cartridge"),
         }
     }
@@ -1406,6 +1428,8 @@ impl CiscModel {
             CiscModel::A02 => "the built-in A02 chassis: a 9402 A02 (CISC)",
             CiscModel::F02 => "the built-in F02 chassis: a 9402 F02 for OS/400 V3R2 (CISC)",
             CiscModel::F04 => "the built-in F04 chassis: a 9402 F04 for OS/400 V2R3 (CISC)",
+            CiscModel::P02 => "the experimental 9401 P02 chassis (CISC)",
+            CiscModel::P03 => "the experimental 9401 P03 chassis (CISC)",
             CiscModel::D02 => "the built-in D02 chassis: a 9402 D02 for OS/400 V2R1 (CISC)",
             CiscModel::B10 => "the built-in B10 chassis: a B10 for OS/400 V1R1 (CISC)",
             CiscModel::M200 => "the built-in 200 chassis: a 9404 200 for OS/400 V3R2 (CISC)",
@@ -1416,10 +1440,10 @@ impl CiscModel {
     pub const fn mfiop(self) -> (&'static str, &'static str) {
         match self {
             CiscModel::A02 | CiscModel::F02 => CISC_MFIOP,
-            CiscModel::F04 => ("9143", "001"),
+            CiscModel::F04 | CiscModel::P02 => ("9143", "001"),
             CiscModel::D02 => ("9146", "001"),
             CiscModel::B10 => ("2507", "001"),
-            CiscModel::M200 => ("917B", "001"),
+            CiscModel::M200 | CiscModel::P03 => ("917B", "001"),
         }
     }
 
@@ -1434,8 +1458,8 @@ impl CiscModel {
     /// `None`.
     pub const fn sp_ipl_system_package(self) -> Option<u8> {
         match self {
-            CiscModel::M200 => Some(0x70),
-            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 | CiscModel::B10 => None,
+            CiscModel::M200 | CiscModel::P03 => Some(0x70),
+            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::P02 | CiscModel::D02 | CiscModel::B10 => None,
         }
     }
 
@@ -1444,7 +1468,7 @@ impl CiscModel {
     /// its type from a table that has 2638 and not 2661.
     pub const fn workstation(self) -> (&'static str, &'static str) {
         match self {
-            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::M200 => solstice_machine_impi::mfiop::WSC_IOP_PART,
+            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::P02 | CiscModel::P03 | CiscModel::M200 => solstice_machine_impi::mfiop::WSC_IOP_PART,
             CiscModel::D02 => ("2638", "001"),
             // the B10's own twinax workstation IOP, as a B10's hardware manager displays show
             // it; V1R1's IOP type table classes 6040, 6140 and 6141 as workstation IOPs and
@@ -1458,9 +1482,9 @@ impl CiscModel {
     pub const fn twinax_card(self) -> Option<solstice_machine_impi::twinax_card::CardKind> {
         use solstice_machine_impi::twinax_card::CardKind;
         match self {
-            CiscModel::A02 | CiscModel::F02 | CiscModel::M200 => Some(CardKind::C2661),
+            CiscModel::A02 | CiscModel::F02 | CiscModel::M200 | CiscModel::P03 => Some(CardKind::C2661),
             CiscModel::B10 => Some(CardKind::C6140),
-            CiscModel::F04 | CiscModel::D02 => None,
+            CiscModel::F04 | CiscModel::P02 | CiscModel::D02 => None,
         }
     }
 
@@ -1469,10 +1493,11 @@ impl CiscModel {
         match self {
             CiscModel::A02 | CiscModel::F02 => CISC_DISK,
             CiscModel::F04 => ("6104", "030", "0000001"),
+            CiscModel::P02 => ("6602", "030", "0000001"),
             CiscModel::D02 => ("6103", "030", "0000001"),
             // the B10's own 315 MB unit, on its MFIOP (two of them: [`CiscModel::disk_units`])
             CiscModel::B10 => ("6100", "015", "0000001"),
-            CiscModel::M200 => ("6606", "030", "0000001"),
+            CiscModel::M200 | CiscModel::P03 => ("6606", "030", "0000001"),
         }
     }
 
@@ -1481,7 +1506,7 @@ impl CiscModel {
     pub const fn disk_units(self) -> u32 {
         match self {
             CiscModel::B10 => 2,
-            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 | CiscModel::M200 => 1,
+            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::P02 | CiscModel::P03 | CiscModel::D02 | CiscModel::M200 => 1,
         }
     }
 
@@ -1496,7 +1521,7 @@ impl CiscModel {
                 row.insert("output", Value::String(format!("printers/{}", B10_PRINTER.0)));
                 Some(crate::twinax::printer_from_table(B10_PRINTER.0, &Value::Table(row)).expect("the B10's printer is a printer"))
             }
-            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 | CiscModel::M200 => None,
+            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::P02 | CiscModel::P03 | CiscModel::D02 | CiscModel::M200 => None,
         }
     }
 
@@ -1504,9 +1529,9 @@ impl CiscModel {
     pub const fn tape(self) -> (&'static str, &'static str, &'static str) {
         match self {
             CiscModel::A02 | CiscModel::F02 => CISC_TAPE,
-            CiscModel::F04 => ("6343", "001", "0000000"),
+            CiscModel::F04 | CiscModel::P02 => ("6343", "001", "0000000"),
             CiscModel::D02 | CiscModel::B10 => ("6341", "001", "0000000"),
-            CiscModel::M200 => ("6378", "001", "0000000"),
+            CiscModel::M200 | CiscModel::P03 => ("6378", "001", "0000000"),
         }
     }
 
@@ -1517,8 +1542,8 @@ impl CiscModel {
     /// ([`solstice_machine_impi::mfiop::TAPE_POSITION`]).
     pub const fn tape_position(self) -> u8 {
         match self {
-            CiscModel::M200 => solstice_machine_impi::mfiop::P03_TAPE_POSITION,
-            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::D02 | CiscModel::B10 => solstice_machine_impi::mfiop::TAPE_POSITION,
+            CiscModel::M200 | CiscModel::P03 => solstice_machine_impi::mfiop::P03_TAPE_POSITION,
+            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::P02 | CiscModel::D02 | CiscModel::B10 => solstice_machine_impi::mfiop::TAPE_POSITION,
         }
     }
 
@@ -1526,7 +1551,7 @@ impl CiscModel {
     /// of IOP types has no 2617), the 2617 on the others.
     pub const fn lan_card(self) -> LanCard {
         match self {
-            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::M200 => LanCard::C2617,
+            CiscModel::A02 | CiscModel::F02 | CiscModel::F04 | CiscModel::P02 | CiscModel::P03 | CiscModel::M200 => LanCard::C2617,
             CiscModel::D02 | CiscModel::B10 => LanCard::C2625,
         }
     }
@@ -1539,8 +1564,9 @@ impl CiscModel {
         match self {
             CiscModel::A02 | CiscModel::F02 | CiscModel::B10 => None,
             CiscModel::F04 => Some(&[8, 12, 16]),
+            CiscModel::P02 => Some(&[8, 16]),
             CiscModel::D02 => Some(&[4, 8, 12, 16]),
-            CiscModel::M200 => Some(&[8, 16, 24]),
+            CiscModel::M200 | CiscModel::P03 => Some(&[8, 16, 24]),
         }
     }
 
@@ -1583,8 +1609,8 @@ impl CiscModel {
     pub const fn default_main_store(self) -> i64 {
         match self {
             CiscModel::A02 | CiscModel::F02 => 32,
-            CiscModel::M200 => 16,
-            CiscModel::F04 | CiscModel::D02 | CiscModel::B10 => 8,
+            CiscModel::M200 | CiscModel::P03 => 16,
+            CiscModel::F04 | CiscModel::P02 | CiscModel::D02 | CiscModel::B10 => 8,
         }
     }
 
@@ -1613,7 +1639,7 @@ impl CiscModel {
                     MainStoreCards::TYPE1_CARD_MB
                 ),
                 CiscModel::B10 => format!("the {name} takes {min} to {max} MB of main store"),
-                CiscModel::F04 | CiscModel::D02 | CiscModel::M200 => {
+                CiscModel::F04 | CiscModel::P02 | CiscModel::P03 | CiscModel::D02 | CiscModel::M200 => {
                     format!("the {name} takes {} MB of main store", self.fixed_main_store_sizes().unwrap_or_default().iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", "))
                 }
             };
@@ -1721,7 +1747,7 @@ pub fn cisc_chassis(k: CiscModel) -> ChassisConfig {
     c
 }
 
-/// The 4-character machine type for a CISC `[machine] model` declaration (`"9402"` or `"9404"`).
+/// The 4-character machine type for a CISC `[machine] model` declaration.
 pub fn cisc_machine_type(model: &str) -> &'static str {
     CiscModel::of(model).map_or(CiscModel::DEFAULT.machine_type(), CiscModel::machine_type)
 }
@@ -1736,7 +1762,7 @@ pub fn cisc_sp_model(model: &str) -> &'static str {
 /// The MFIOP tape bus position for a CISC `[machine] model` declaration: `0x00`
 /// ([`solstice_machine_impi::mfiop::TAPE_POSITION`]) for A02/F02/F04/D02/B10, and `0x07`
 /// ([`solstice_machine_impi::mfiop::P03_TAPE_POSITION`]) for 917B-based models (`"200"` /
-/// `" 200"`).
+/// `" 200"` and experimental `"P03"`).
 pub fn cisc_tape_position(model: &str) -> u8 {
     CiscModel::of(model).map_or(CiscModel::DEFAULT.tape_position(), CiscModel::tape_position)
 }
@@ -2960,7 +2986,7 @@ fn validate_twinax_controller(c: &ChassisConfig) -> Result<(), ConfigError> {
         // the image alone is not enough: the F04 and the D02 take it too
         let model = CiscModel::of(&m.model).unwrap_or(CiscModel::DEFAULT);
         let Some(card) = model.twinax_card().filter(|_| m.image == ImageKind::CiscV3r2Tape) else {
-            return refuse(format!("[twinax_controller.\"{}\"]: an A02's, an F02's, a B10's or a 200's (machine model \"{}\") -- this machine's displays are [station.\"P.S\"]", t.name(), m.model));
+            return refuse(format!("[twinax_controller.\"{}\"]: an A02's, an F02's, a B10's, a P03's or a 200's (machine model \"{}\") -- this machine's displays are [station.\"P.S\"]", t.name(), m.model));
         };
         if c.lan.is_some() && t.position == solstice_machine_impi::mfiop::LAN_CARD {
             return refuse(format!(
@@ -3156,11 +3182,14 @@ fn validate_read(c: &ChassisConfig, unread: Unread) -> Result<(), ConfigError> {
 /// function is declared by the one station it serves, the console `[station."0.0"]`.
 fn validate_cisc(c: &ChassisConfig, unread: Unread) -> Result<(), ConfigError> {
     let m = &c.machine;
-    let why = "the CISC machines modelled are the 9402 A02, F02, F04 and D02, the B10, and the 9404 200 (`solstice init --model A02|F02|F04|D02|B10|200`)";
+    let why = "the CISC machines modelled are the 9402 A02, F02, F04 and D02, the B10, the 9404 200, and experimental 9401 P02 and P03 (`solstice init --model A02|F02|F04|D02|B10|200|P02|P03`)";
     let Some(k) = CiscModel::of(&m.model) else {
         return refuse(format!("[machine] model = {}: {why}", toml_str(&m.model)));
     };
-    if m.feature != k.feature() {
+    if !k.takes_feature(&m.feature) {
+        if k == CiscModel::F04 {
+            return refuse(format!("[machine] feature = {}: the F04's processor feature is 2584 or 2534", toml_str(&m.feature)));
+        }
         return refuse(format!("[machine] feature = {}: the {}'s processor feature is {}", toml_str(&m.feature), k.name(), k.feature()));
     }
     if c.mfiop.is_some() && k != CiscModel::B10 {
@@ -4525,6 +4554,37 @@ keep_state_at_stop = true      # every stop but the cap writes stop.state
         assert_eq!(cisc_tape_position(" 200"), P03_TAPE_POSITION);
     }
 
+    #[test]
+    fn portable_chassis_and_f04_feature_validate() {
+        let mut f04 = cisc_chassis(CiscModel::F04);
+        assert_eq!(f04.machine.feature, "2584");
+        f04.machine.feature = "2534".into();
+        assert_eq!(parse(&emit(&f04, None)).unwrap().machine.feature, "2534");
+        f04.machine.feature = "2031".into();
+        assert!(validate(&f04).is_err());
+        let mut f02 = cisc_chassis(CiscModel::F02);
+        f02.machine.feature = "2534".into();
+        assert!(validate(&f02).is_err());
+
+        for (model, feature, lookup, lid, pos) in [
+            (CiscModel::P02, "2583", "F04", 0x8180_00E1, 0),
+            (CiscModel::P03, "2031", "00E", 0x8480_0015, 7),
+        ] {
+            let c = cisc_chassis(model);
+            assert_eq!(CiscModel::of(model.name()), Some(model));
+            assert_eq!(model.machine_type(), "9401");
+            assert_eq!(model.pseudomodel(), Some(lookup));
+            assert_eq!(model.control_store_load(), Some(lid));
+            assert_eq!(model.tape_position(), pos);
+            let mut roundtrip = parse(&emit(&c, None)).unwrap();
+            assert_eq!(roundtrip.machine.model, model.name());
+            assert_eq!(roundtrip.machine.feature, feature);
+            roundtrip.machine.feature = "2584".into();
+            assert!(validate(&roundtrip).is_err());
+        }
+        assert!(!CiscModel::P02.takes_main_store(12));
+    }
+
     /// Model 200 (9404-200 feature 2030) validates its authentic hardware bounds, multi-disk
     /// layouts, and refuses mismatched features, out-of-spec memory, position-07 disk collisions,
     /// B10-only `[mfiop]`, and unsupported devices.
@@ -4644,6 +4704,8 @@ keep_state_at_stop = true      # every stop but the cap writes stop.state
             (CiscModel::A02, "9402", "A02 "),
             (CiscModel::F02, "9402", "F02 "),
             (CiscModel::F04, "9402", "F04 "),
+            (CiscModel::P02, "9401", "P02 "),
+            (CiscModel::P03, "9401", "P03 "),
             (CiscModel::D02, "9402", "D02 "),
             (CiscModel::B10, "9402", "B10 "),
             (CiscModel::M200, "9404", " 200"),

@@ -16,7 +16,7 @@
 //!             keeps).  A --unique-id it would not keep is refused unless --any-unique-id.
 //!             --factory-blank leaves both blank, for the service tools to ask for at the first
 //!             attended IPL; it takes neither --serial nor --unique-id.  A directory that is not
-//!             empty is refused unless --force.  The CISC models (--model A02, F02, F04, D02, B10, 200) declare
+//!             empty is refused unless --force.  The CISC models (--model A02, F02, F04, D02, B10, 200, P02, P03) declare
 //!             their own disk unit and tape unit and the same console.  The A02 is the CISC
 //!             machine to declare: Restore LIC asks it for no model-unique LIC tape, so its blank
 //!             load-source disk installs from the V3R2 install tape alone.  The F02: --factory-from TAP, the
@@ -1991,6 +1991,22 @@ mod tests {
         let req = crate::assets::InitRequest { factory_from: Some(bogus.display().to_string()), ..Default::default() };
         let e = crate::assets::init(&r, &req).err().map(|e| e.0).unwrap_or_default();
         assert!(e.contains("--model F02 --factory-from TAP") && e.contains("--model A02"), "{e}");
+        crate::remove_test_dir(&dir);
+    }
+
+    #[test]
+    fn init_selects_portable_models_and_f04_feature() {
+        let dir = std::env::temp_dir().join(format!("solstice-init-portable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (model, feature, typ) in [("P02", "2583", "9401"), ("P03", "2031", "9401"), ("F04", "2534", "9402")] {
+            let m = dir.join(model).display().to_string();
+            assert_eq!(main(["solstice", "init", &m, "--model", model, "--feature", feature].map(String::from).to_vec(), &mut NoExtension), 0);
+            let c = crate::assets::load_chassis(&m).unwrap();
+            assert!(c.machine.image.is_cisc());
+            assert_eq!((c.machine.model.as_str(), c.machine.feature.as_str()), (model, feature));
+            let info = crate::assets::describe_lines(&m).unwrap();
+            assert!(info[1].contains(&format!("{typ}-{model}, processor feature {feature}")), "{info:?}");
+        }
         crate::remove_test_dir(&dir);
     }
 

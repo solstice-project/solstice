@@ -221,7 +221,8 @@ placed from the install disc's or the load source's I_BASE objects on the PowerP
 `cisc-v3r2-tape` is OS/400 V3R2's licensed internal code, IPLed from its install tape on the
 IMPI processor ([The CISC machine](architecture.md#the-cisc-machine); the machine itself is
 described in [impi.md](impi.md)). `init --model A02` declares that machine, a 9402 A02; `--model
-F02`, `--model F04`, `--model D02`, `--model B10` and `--model 200` declare the others
+F02`, `--model F04`, `--model D02`, `--model B10` and `--model 200` declare the others;
+`--model P02` and `--model P03` declare experimental portable profiles
 ([The 9404-200](impi.md#the-9404-200), [The 9402 D02 and F04](impi.md#the-9402-d02-and-f04)):
 
 ```sh
@@ -375,16 +376,22 @@ nucleus and the overlay area as a tape IPL places its own; `--ipl B` takes the d
 side. No cartridge is needed. A disk with no licensed internal code on it stops the boot, and the
 boot says so. `--ipl C` is refused.
 
-### The F02, F04, D02, B10 and 200
+### The F02, F04, D02, B10 and 200 (and experimental P02/P03)
 
 | model | machine type | `feature` | `main_store` | the MFIOP | the disk unit `init` declares | `[tape]` | the workstation function |
 |---|---|---|---|---|---|---|---|
 | `A02` | `9402` | `25A0` | 8 to 2040, 32 by default | 2642-001 | `6607-030` | `6335-001` (pos `00`) | 2661-001 |
 | `F02` | `9402` | `2584` | 8 to 2040, 32 by default | 2642-001 | `6607-030` | `6335-001` (pos `00`) | 2661-001 |
-| `F04` | `9402` | `2584` | 8, 12, 16 (8 by default) | 9143-001 | `6104-030` | `6343-001` (pos `00`) | 2661-001 |
+| `F04` | `9402` | `2584` (default) or `2534` | 8, 12, 16 (8 by default) | 9143-001 | `6104-030` | `6343-001` (pos `00`) | 2661-001 |
 | `D02` | `9402` | `2584` | 4, 8, 12, 16 (8 by default) | 9146-001 | `6103-030` | `6341-001` (pos `00`) | 2638-001 |
 | `B10` | `9402` | `2508` | 4 to 255, 8 by default (below) | 2507-001 | two `6100-015` | `6341-001` (pos `00`) | 6140-001 |
 | `200` | `9404` | `2030` | 8, 16, 24 (16 by default) | 917B-001 | `6606-030` | `6378-001` (pos `07`) | 2661-001 |
+| `P02` (experimental) | `9401` | `2583` | 8, 16 (8 by default) | 9143-001 | `6602-030` | `6343-001` (pos `00`) | 2661-001 |
+| `P03` (experimental) | `9401` | `2031` | 8, 16, 24 (16 by default) | 917B-001 | `6606-030` | `6378-001` (pos `07`) | 2661-001 |
+
+The portable profiles and the alternate F04 feature are intended for testing; the
+MULIC identities are observed, but installation and IPL on these configurations
+have not yet been validated. See [Experimental portable models](impi.md#experimental-portable-models).
 
 The model's machine type, MFIOP and workstation function types follow from `[machine] model`; the
 declaration names none of them. The F02's install asks for its model-unique LIC tape, as the A02's

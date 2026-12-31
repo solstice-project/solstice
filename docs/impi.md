@@ -215,7 +215,7 @@ The bus, the service processor and the processor are the A02's.
 | disk unit | 6103-030, one or more (V2R3: a 6104-030) | 6104-030 |
 | tape unit | 6341-001 (V2R3: a 6343-001) | 6343-001, writing *QIC1000 cartridges |
 | workstation function | 2638-001 | 2661-001 |
-| processor feature | the F02's, 2584 (their own is not modelled) | the F02's, 2584 |
+| processor feature | the F02's, 2584 (their own is not modelled) | 2584 (default), or 2534 (experimental) |
 
 ### Declaring one
 
@@ -452,6 +452,39 @@ change cartridges with `solstice media b10 --tape eject` and `--tape load`.
   V3R2 on the A02 and the F02.
 * GO LICPGM option 1 on V2R1, installing every product of a distribution tape at once, is not
   shown to work: the products were restored one at a time.
+
+## Experimental portable models
+
+The 9401-P02 and 9401-P03 are selectable CISC identities for testing, not yet
+qualified for installation or IPL. The F04 retains its established default
+feature 2584; feature 2534 is an explicit alternative.
+
+```sh
+solstice init f04-2534 --model F04 --feature 2534
+solstice init p02 --model P02
+solstice init p03 --model P03
+```
+
+| Declared system | MULIC feature | MULIC lookup model | Control-store load ID |
+|---|---|---|---|
+| 9402-F04 (alternate) | 2534 | F04 | 818000E1 |
+| 9401-P02 | 2583 | F04 | 818000E1 |
+| 9401-P03 | 2031 | 00E | 84800015 |
+
+These identifiers are from archived load-source disk observations; F04 and P02
+have matching control-store payloads, while P03 differs. The P02 profile uses
+the F04 MFIOP/tape configuration with a modeled 1.03 GB disk and 8 or 16 MB main
+store (the P02's capacities in GA19-5486-12, p. 25). P03 reuses the 200's 917B
+MFIOP, disk, memory and IPL package defaults, including tape position 07 already
+modeled for the P03. These device selections and the mapping of the MULIC lookup
+model into VPD are provisional, not a complete description of the original
+hardware. The machine exposes its own display model (P02 or P03) separately.
+
+Start with a fresh machine per identity, boot from suitable OS/400 installation
+media, and supply matching model-unique LIC media if requested. Record whether
+Restore LIC completes, whether OS/400 installs, and whether a subsequent
+disk IPL succeeds. Do not change the identity of an existing installed machine
+for this test. No IBM media is included.
 
 ## The bus
 

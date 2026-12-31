@@ -365,6 +365,9 @@ impl LoadSourceMade {
             LoadSourceMade::Blank { model, asks_mulic: false } if config::CiscModel::of(model) == Some(config::CiscModel::B10) => {
                 vec![format!("load source blank: Restore LIC will format it and ask for the {model}'s model-unique LIC tape (A6xx 6051): the stand-in below, or the tape that came with the machine")]
             }
+            LoadSourceMade::Blank { model, .. } if matches!(config::CiscModel::of(model), Some(config::CiscModel::P02 | config::CiscModel::P03)) => {
+                vec![format!("load source blank: {model} is experimental; have the matching model-unique LIC tape available if Restore LIC requests it")]
+            }
             LoadSourceMade::Blank { model, asks_mulic: false } => {
                 vec![format!("load source blank: Restore LIC will format it; on the {model} it asks for no model-unique LIC tape")]
             }
@@ -2118,7 +2121,7 @@ pub(crate) mod tests {
         for shared_nat in [false, true] {
             assert_eq!(shared_lan_by_default(shared_nat, &InitRequest::default()), shared_nat);
             assert_eq!(shared_lan_by_default(shared_nat, &model("170")), shared_nat);
-            for none in ["A02", "F02", "200", " 200", "S38", " S38 "] {
+            for none in ["A02", "F02", "200", " 200", "P02", "P03", "S38", " S38 "] {
                 assert!(!shared_lan_by_default(shared_nat, &model(none)), "{none}: no LAN card");
             }
         }
@@ -2927,7 +2930,7 @@ pub(crate) mod tests {
         assert!(a02(Edits { remove_twinax_stations: vec![Given::twinax_station_key("3.0.0")], ..Edits::default() }).unwrap_err().contains("no display is declared at 3.0.0"));
         assert!(a02(Edits { remove_work_station_controllers: vec![Given::work_station_controller("3")], ..Edits::default() }).unwrap_err().contains("no 2661 is declared at card position 3"));
         let risc = init_chassis(&InitRequest { edits: Edits { twinax_stations: stations(&["3.0.0:5270"]), ..Edits::default() }, ..InitRequest::default() }).unwrap_err().0;
-        assert!(risc.contains("an A02's, an F02's, a B10's or a 200's"), "{risc}");
+        assert!(risc.contains("an A02's, an F02's, a B10's, a P03's or a 200's"), "{risc}");
         for model in ["F04", "D02"] {
             // the same image as the A02's, but not a machine the 2661 is declared for
             let e = Edits { model: Some(model.into()), twinax_stations: stations(&["3.0.0:5270"]), ..Edits::default() };

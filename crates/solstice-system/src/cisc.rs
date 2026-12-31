@@ -2845,6 +2845,8 @@ mod tests {
             ("f04", "F04", [0xF9, 0xF4, 0xF0, 0xF2], [0xC6, 0xF0, 0xF4, 0x40], "a 9402 F04"),
             ("d02", "D02", [0xF9, 0xF4, 0xF0, 0xF2], [0xC4, 0xF0, 0xF2, 0x40], "a 9402 D02"),
             ("b10", "B10", [0xF9, 0xF4, 0xF0, 0xF2], [0xC2, 0xF1, 0xF0, 0x40], "a 9402 B10"),
+            ("p02", "P02", [0xF9, 0xF4, 0xF0, 0xF1], [0xD7, 0xF0, 0xF2, 0x40], "a 9401 P02"),
+            ("p03", "P03", [0xF9, 0xF4, 0xF0, 0xF1], [0xD7, 0xF0, 0xF3, 0x40], "a 9401 P03"),
             ("m200", " 200", [0xF9, 0xF4, 0xF0, 0xF4], [0x40, 0xF2, 0xF0, 0xF0], "a 9404 200"),
         ] {
             let mdir = dir.join(tag);
@@ -2909,7 +2911,7 @@ mod tests {
         for model in config::CiscModel::ALL {
             let cfg = config::cisc_chassis(model);
             let tape = mfiop_tape(&cfg, None, Some("10-1000001")).expect("tape declared");
-            let want_pos = if model == config::CiscModel::M200 { P03_TAPE_POSITION } else { TAPE_POSITION };
+            let want_pos = if matches!(model, config::CiscModel::M200 | config::CiscModel::P03) { P03_TAPE_POSITION } else { TAPE_POSITION };
             assert_eq!(tape.position, want_pos, "{}", model.name());
             assert_eq!(tape.serial, "00001E0");
         }
@@ -2993,6 +2995,29 @@ mod tests {
             assert_eq!(v.processor_pseudomodel, None, "{}", model.name());
             assert!(!v.uses_extended_model_table(), "{}", model.name());
         }
+    }
+
+    #[test]
+    fn portable_model_vpd_preserves_display_model_and_mulic_identity() {
+        for (model, lookup, feature, lid) in [
+            (config::CiscModel::P02, "F04", "2583", 0x8180_00E1),
+            (config::CiscModel::P03, "00E", "2031", 0x8480_0015),
+        ] {
+            let v = system_vpd(&config::cisc_chassis(model));
+            assert_eq!(v.display_model(), model.name());
+            assert_eq!(v.lookup_model(), lookup);
+            assert_eq!(v.processor_pseudomodel.as_deref(), Some(lookup));
+            assert_eq!(v.feature, feature);
+            assert_eq!(v.piece, feature);
+            assert_eq!(v.cs_lid, lid);
+        }
+        let mut c = config::cisc_chassis(config::CiscModel::F04);
+        c.machine.feature = "2534".into();
+        let v = system_vpd(&c);
+        assert_eq!(v.lookup_model(), "F04");
+        assert_eq!(v.feature, "2534");
+        assert_eq!(v.piece, "2534");
+        assert_eq!(v.cs_lid, 0x8180_00E1);
     }
 
     /// A D02's hand-over puts its model at system VPD +1EC, four characters with a blank first

@@ -616,6 +616,35 @@ fn the_provenance_ledger_names_the_loss() {
 /// The loss counts are exact with the per-quadword ledger off, including the `stq`
 /// correction.
 #[test]
+fn clearing_a_range_takes_every_quadword_it_touches_and_no_other() {
+    let mut t = crate::tags::TagStore::default();
+    t.resize(0x4000);
+    let all = |t: &mut crate::tags::TagStore| (0..0x400).for_each(|q| t.set(q * 16, true));
+    // inside one quadword; across two; across two words of the bitmap; a page; past the end
+    for (real, len, first, last) in [
+        (0x108, 8, 0x10, 0x10),
+        (0x10C, 8, 0x10, 0x11),
+        (0x3FC, 8, 0x3F, 0x40),
+        (0x1000, 0x1000, 0x100, 0x1FF),
+        (0x3FF8, 0x100, 0x3FF, 0x3FF),
+    ] {
+        all(&mut t);
+        let before = t.loss_counts[loss::STORE as usize];
+        t.clear_range(real, len, loss::STORE, 1, 0);
+        for q in 0..0x400u64 {
+            assert_eq!(t.get(q * 16), !(first..=last).contains(&q), "{real:#x}+{len:#x}: quadword {q:#x}");
+        }
+        assert_eq!(t.loss_counts[loss::STORE as usize] - before, last - first + 1);
+        t.clear_range(real, len, loss::STORE, 2, 0);
+        assert_eq!(t.loss_counts[loss::STORE as usize] - before, last - first + 1, "an untagged quadword loses nothing");
+    }
+    all(&mut t);
+    t.clear_range(0x4000, 8, loss::STORE, 3, 0);
+    t.clear_range(0x100, 0, loss::STORE, 3, 0);
+    assert!((0..0x400).all(|q| t.get(q * 16)), "outside the store, or no bytes");
+}
+
+#[test]
 fn the_loss_counts_do_not_need_the_ledger() {
     let tally = |c: &Cpu| (c.tags.loss_counts[loss::STORE as usize], c.tags.loss_counts[loss::STQ_UNTAGGED as usize]);
     for (prog, expect) in [([SETTAG, 0xF881_0102, 0x9801_0107], (1, 0)), ([SETTAG, 0xF881_0102, 0xF881_0102], (0, 1))] {

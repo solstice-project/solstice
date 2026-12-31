@@ -150,7 +150,10 @@ impl TagStore {
     /// Clear the tag of every quadword `[real, real + len)` touches, recording each
     /// tagged one that loses its tag.  `site` is the storing instruction's real address
     /// for a guest store, 0 for a host write.
-    #[cold]
+    ///
+    /// Every guest store comes through here, and nearly all of them find no tag: the test is
+    /// inlined into the store, and only a tag's loss is a call.
+    #[inline(always)]
     pub fn clear_range(&mut self, real: u64, len: u64, cause: u8, step: u64, site: u64) {
         if real >= self.cover || len == 0 {
             return;
@@ -158,17 +161,22 @@ impl TagStore {
         let last = (real + len - 1).min(self.cover - 1);
         let (mut q, q_last) = ((real >> 4) as usize, (last >> 4) as usize);
         while q <= q_last {
-            let b = 1u64 << (q & 63);
-            if self.bits[q >> 6] & b != 0 {
-                self.bits[q >> 6] &= !b;
-                self.last_loss = (q as u64, cause, step);
-                if self.provenance_enabled {
-                    self.loss.insert(q as u64, (cause, step, site));
-                }
-                self.loss_counts[cause as usize & 7] += 1;
+            if self.bits[q >> 6] >> (q & 63) & 1 != 0 {
+                self.lose(q, cause, step, site);
             }
             q += 1;
         }
+    }
+
+    /// Clear the tag of the tagged quadword `q` and record the loss.
+    #[cold]
+    fn lose(&mut self, q: usize, cause: u8, step: u64, site: u64) {
+        self.bits[q >> 6] &= !(1u64 << (q & 63));
+        self.last_loss = (q as u64, cause, step);
+        if self.provenance_enabled {
+            self.loss.insert(q as u64, (cause, step, site));
+        }
+        self.loss_counts[cause as usize & 7] += 1;
     }
 
     /// A host write into `[real, real + len)`: clears the tags it covers under the

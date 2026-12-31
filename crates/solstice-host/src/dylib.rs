@@ -4,7 +4,7 @@ use crate::os::imp;
 use std::os::raw::c_void;
 
 /// The name the library `base` of interface version `major` goes by on this host, as its
-/// loader is asked for it: `versioned("gtk-4", 1)` is `libgtk-4.so.1` on Linux and AIX,
+/// loader is asked for it: `versioned("gtk-4", 1)` is `libgtk-4.so.1` on Linux, FreeBSD and AIX,
 /// `libgtk-4.1.dylib` on macOS, and `libgtk-4-1.dll` on Windows (as MSYS2 builds it).
 pub fn versioned(base: &str, major: u32) -> String {
     imp::dylib::versioned(base, major)

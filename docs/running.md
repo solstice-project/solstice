@@ -441,7 +441,7 @@ solstice config mymachine --remove-printer 3.0
 | `--tape TAP` | the cartridge in the tape unit at power-on: a SIMH-format tape image (`.tap`), or an AWSTAPE one (`.aws`: the name decides), for a machine that declares a tape unit, by path or by URL.  The unit writes through to the file; a file you cannot write is a write-protected cartridge.  A cartridge named by URL is fetched once into the machine's cache, as a disc is, and is write-protected: the copy stays what the URL served. |
 | `--stop N` | stop after N instructions (default: no limit). |
 | `--terminal operator\|trace` | what the terminal shows: the operator log (default) or every line. |
-| `--no-panel` | open no front panel window.  By default the window opens whenever a display is reachable (on Linux, `DISPLAY` or `WAYLAND_DISPLAY` set; on Windows and macOS, always; never on AIX and IBM i, where the panel is the terminal's); the panel is served on the control port (named in `control.port` in the session) either way. |
+| `--no-panel` | open no front panel window.  By default the window opens whenever a display is reachable (on Linux and FreeBSD, `DISPLAY` or `WAYLAND_DISPLAY` set; on Windows and macOS, always; never on AIX and IBM i, where the panel is the terminal's); the panel is served on the control port (named in `control.port` in the session) either way. |
 | `--log-level quiet\|verbose` | the logs' volume (`[log] level`). |
 | `--no-wall-clock` | operator log lines without the local date and time (`[log] wall_clock = false`); `--wall-clock` puts it back. |
 | `--trace` | `trace.log` takes the run's trace lines (`[log] trace = true`).  Tracing is opt-in: by default, and with `--no-trace`, `trace.log` holds only a line saying it is off, then the stop's dump and STOP block, written as the run ends. |
@@ -614,7 +614,7 @@ outlive every run.  Each run of it -- from `boot` or `plugin` until the process 
 | `printers/P.S/` | the machine's | each job the printer at P.S printed. |
 | `.lock` | the machine's | held while a session runs, naming its process. |
 | `sessions/<stamp>/` | a session's | one run of the machine; `<stamp>` is the time it started (`2026-10-10T18-10-22`; `-2`, `-3` after it for a second session within the same second).  It holds the files below. |
-| `sessions/current` | | the session in progress, else the last one: what `panel`, `media`, `snapshot`, `panic` and `info` find the control port through.  On Linux, macOS and AIX it is a link, and from a shell `DIR/sessions/current/operator.log` is always the current log.  On Windows it is a file whose one line is the session's name (`2026-10-10T18-10-22`), as git's `HEAD` is a file naming its branch: a link there needs a right a user mostly lacks, and a file is read and replaced the same way on every host.  There, `DIR\sessions\<that name>\operator.log` is the log.  The paths through `sessions/current/` this guide gives are a Unix host's. |
+| `sessions/current` | | the session in progress, else the last one: what `panel`, `media`, `snapshot`, `panic` and `info` find the control port through.  On Linux, FreeBSD, macOS and AIX it is a link, and from a shell `DIR/sessions/current/operator.log` is always the current log.  On Windows it is a file whose one line is the session's name (`2026-10-10T18-10-22`), as git's `HEAD` is a file naming its branch: a link there needs a right a user mostly lacks, and a file is read and replaced the same way on every host.  There, `DIR\sessions\<that name>\operator.log` is the log.  The paths through `sessions/current/` this guide gives are a Unix host's. |
 | `operator.log` | a session's | the operator's view: the run header, one line per event (SRC, CONSOLE, OPERATOR, TWINAX, PRINTER, LAN, RUN), and the STOP block last.  The terminal shows it too.  An event's line begins with the local date and time of the event, the seconds since the run started and the instruction count (below). |
 | `trace.log` | a session's | everything the machine and its devices print, the events interleaved (prefixed `»`), the end-of-run reports, and the STOP block last.  Only with `[log] trace = true` or `--trace`: tracing is opt-in, and by default the file holds only a line saying it is off, then the stop's dump and the STOP block as the run ends. |
 | `events.jsonl` | a session's | the events, one JSON object per line: the seconds since the run started (`wall`), the instruction count (`step`), the kind, the text, the source. |
@@ -801,6 +801,9 @@ A machine that declares the 2723 LAN card (`[lan]`, or on Linux `init --ethernet
 LAN line. On Linux, `[lan] tap` connects the port to a host TAP interface (configuration.md,
 [The LAN port](configuration.md#the-lan-port)).  The host then reaches the system over that
 interface as it would reach any host on the segment.  Measured on V4R5 and V4R4.
+
+On FreeBSD a declared LAN card stays disconnected.  Solstice has no FreeBSD TAP backend yet.
+The console and control port still work over TCP.
 
 **Linux: the host's side.**  Either make the interface once and let the machine attach to it, which
 needs no privilege at run time:
@@ -1096,7 +1099,7 @@ the panel, the window and the commands are its clients, and so may any program b
 only while a run holds the machine's `.lock`, so it then says no machine is running, whatever
 has since taken the port.
 `boot` opens the panel's window whenever a display is reachable (`DISPLAY` or `WAYLAND_DISPLAY`
-set on Linux; always on Windows and macOS; never on AIX and IBM i) and closes it when the run ends; what the window says (GTK's warnings among it) goes to
+set on Linux and FreeBSD; always on Windows and macOS; never on AIX and IBM i) and closes it when the run ends; what the window says (GTK's warnings among it) goes to
 `window.log` in the session, and `--no-panel` opens none.
 `pluginpanel` draws the panel in its own terminal ([above](#solstice-boot)).  To watch a machine
 that is already running:
@@ -1275,9 +1278,10 @@ meters falling to zero, until it is closed.  `--png FILE` writes one frame of th
 PNG file, with no display.
 
 The window is the host's GTK 4 (4.10 or later) and cairo, found when it is asked for: the
-program needs neither to build or to run otherwise, and says so when they are missing (Debian
-and Ubuntu: `apt install libgtk-4-1`; Windows: MSYS2's `mingw-w64-x86_64-gtk4`, its `bin` on
-the search path; macOS: Homebrew's, `brew install gtk4`).  `--png` needs only cairo.  console.md
+program needs neither to build or to run otherwise, and says so when they are missing.
+Install GTK 4 with `pkg install gtk4` on FreeBSD, `apt install libgtk-4-1` on Debian and Ubuntu,
+or `brew install gtk4` on macOS.  On Windows install MSYS2's `mingw-w64-x86_64-gtk4` and put
+its `bin` on the search path.  `--png` needs only cairo.  console.md
 describes what the panel shows.
 
 **On macOS** the libraries are Homebrew's.  The loader does not search Homebrew's directory for

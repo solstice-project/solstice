@@ -47,19 +47,19 @@ export PATH="$PWD/crates/target/release:$PATH"          # or copy it where you k
 A profile-guided build, trained on a licensed internal code disc, runs the interpreter about 30%
 faster ([a profile-guided build](docs/running.md#a-profile-guided-build)).
 
-The hosts it builds for: Linux (x86-64, AArch64, ppc64le), macOS, Windows (x86-64), and AIX --
-IBM i's PASE too, with IBM's Rust for AIX.  On IBM i, put IBM's Rust SDK on the path
+Solstice builds on Linux (x86-64, AArch64, ppc64le), FreeBSD (amd64), macOS, Windows (x86-64)
+and AIX, including IBM i's PASE with IBM's Rust for AIX.  On IBM i, put IBM's Rust SDK on the path
 (`/opt/freeware/lib/RustSDK/1.96/bin`) with `RUSTC_STAGE=1` set, and give the linker the
 directory that holds `libunwind` (in `~/.cargo/config.toml`: `[target.powerpc64-ibm-aix]
 rustflags = ["-L", "native=/QOpenSys/QIBM/ProdData/TextSearch/server1/libc"]`).  On AIX and
 PASE, build the release without link-time optimisation (`CARGO_PROFILE_RELEASE_LTO=off cargo
 build --release -p solstice`: the XCOFF linker refuses it), and know that IBM i's root file system keeps no holes, so a disk image
-there takes its full size.  What a host lacks -- a network on AIX and PASE, TAP-Windows6 on a
+there takes its full size.  What a host lacks -- a guest LAN connection on FreeBSD, AIX and PASE, TAP-Windows6 on a
 Windows that has not installed it ([the LAN port on Windows](docs/windows-networking.md)) -- the
 machine runs without, and says so when it boots ([The host](docs/architecture.md#the-host)).
-The panel's window is Linux's, Windows' and macOS's, where GTK 4 is installed (on macOS,
-Homebrew's: `brew install gtk4`); on AIX and IBM i the panel is drawn in the terminal and no
-window toolkit is used ([the front panel](docs/running.md#the-front-panel)).
+On Linux, FreeBSD, Windows and macOS, the [front panel](docs/running.md#the-front-panel)
+can open a window if GTK 4 is installed (`pkg install gtk4` on FreeBSD, `brew install gtk4` on
+macOS).  On AIX and IBM i the panel is drawn in the terminal.
 
 ## Install OS/400: three IPLs
 
@@ -312,7 +312,7 @@ Everything a machine is and keeps is in its directory; every command names it fi
 | `chassis.toml` | the declaration `init` writes and every run reads; its first key, `format = 2`, is the machine format, and a program refuses a machine of a format not its own |
 | `storage/` | what the hardware stores: the DASD images, the service processor's store, the snapshots |
 | `printers/` | each job a printer printed, a folder per printer (`printers/3.0/`) |
-| `sessions/` | one directory per run of the machine, a session: its operator log, trace and events, and while it runs `control.port`, where its control port listens.  `sessions/current` names the session in progress, else the last: a link on Linux, macOS and AIX, so `mymachine/sessions/current/operator.log` is always the current log, and on Windows a file holding the session's name ([the machine directory](docs/running.md)) |
+| `sessions/` | one directory per run of the machine, a session: its operator log, trace and events, and while it runs `control.port`, where its control port listens.  `sessions/current` names the session in progress, else the last: a link on Linux, FreeBSD, macOS and AIX, so `mymachine/sessions/current/operator.log` is always the current log, and on Windows a file holding the session's name ([the machine directory](docs/running.md)) |
 | `cache/` | discs fetched and decompressed, kept from session to session |
 
 [running.md](docs/running.md#the-machine-directory) lists every file.
@@ -335,7 +335,7 @@ that changes it:
 | console | one 3179-2 at twinax port 0, switch setting 0, on the 266C-001 workstation controller, served to a TN5250 client on port 2323 | `--station 0.0=TYPE-MODEL:PORT` replaces it; `--station P.S=TYPE-MODEL:PORT` adds a display |
 | printer | one 3812-1 at twinax port 3, switch setting 0; its jobs go into `printers/3.0/` | `--remove-printer 3.0` leaves it out; `--printer 3.0=TYPE-MODEL` names its model; `--printer P.S` adds another |
 | sockets | every listener on `127.0.0.1` only: the console's, and the control port the front panel and the commands use | `--listen A[,B...]`, `--control-port N` |
-| LAN adapter | none on Linux and Windows; 2723-001 with shared NAT on macOS | `--ethernet TAP` on Linux and Windows (a TAP-Windows6 adapter: [the LAN port on Windows](docs/windows-networking.md)); on macOS, choose another `[lan] mode` or `none` ([configuration](docs/configuration.md#the-lan-port)) |
+| LAN adapter | none on Linux, FreeBSD and Windows; 2723-001 with shared NAT on macOS | `--ethernet TAP` on Linux and Windows (a TAP-Windows6 adapter: [the LAN port on Windows](docs/windows-networking.md)); on macOS, choose another `[lan] mode` or `none` ([configuration](docs/configuration.md#the-lan-port)) |
 | identity | a serial number and system unique ID chosen at random, as a machine leaves the factory | `--serial`, `--unique-id`, `--factory-blank` |
 
 The console is at port 0, address 0, where the system looks for it.  Every listener binds to

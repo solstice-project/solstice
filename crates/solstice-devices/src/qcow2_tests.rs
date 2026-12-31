@@ -2228,8 +2228,12 @@ fn qemu_images_preallocated_discarded_and_sparse_open_and_stay_whole() {
         let p = d.join(format!("{tag}.qcow2"));
         let ps = p.to_str().unwrap();
         let (ok, out) = qemu(&["create", "-q", "-f", "qcow2", "-o", opts, ps, size]);
-        if !ok && out.contains("Unsupported preallocation mode") {
-            // the host's file system has no such mode (falloc on macOS): qemu cannot make it
+        // QEMU can reject falloc itself, or ZFS can refuse it with EINVAL (FreeBSD 14)
+        // or EOPNOTSUPP.  Only accept these errors from the preallocation step.
+        let no_falloc = tag == "falloc"
+            && (out.contains("Could not preallocate new data: Operation not supported")
+                || out.contains("Could not preallocate new data: Invalid argument"));
+        if !ok && (out.contains("Unsupported preallocation mode") || no_falloc) {
             eprintln!("{tag}: qemu-img cannot make it on this host: {}", out.trim());
             continue;
         }

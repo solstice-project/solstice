@@ -30,12 +30,17 @@ pub(crate) mod aix;
 #[cfg(target_os = "aix")]
 pub(crate) use aix as family;
 
+#[cfg(target_os = "freebsd")]
+pub(crate) mod freebsd;
+#[cfg(target_os = "freebsd")]
+pub(crate) use freebsd as family;
+
 #[cfg(windows)]
 pub(crate) mod windows;
 #[cfg(windows)]
 pub(crate) use windows as family;
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "aix", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "aix", target_os = "freebsd", windows)))]
 compile_error!("solstice-host does not know this host's family: add it under crates/solstice-host/src/os/");
 
 pub(crate) use family::abi;

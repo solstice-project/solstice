@@ -15,8 +15,13 @@ fn main() {
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     let object = format!("{out}/vmnet.o");
     let archive = format!("{out}/libsolstice_vmnet.a");
+    // The target's architecture, not the host's: an Intel Mac also builds for Apple silicon.
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        _ => "x86_64",
+    };
     let compiled = Command::new("clang")
-        .args(["-fblocks", "-std=c11", "-Wall", "-Wextra", "-c", "src/os/macos/vmnet.c", "-o", &object])
+        .args(["-arch", arch, "-fblocks", "-std=c11", "-Wall", "-Wextra", "-c", "src/os/macos/vmnet.c", "-o", &object])
         .status()
         .expect("clang is required for macOS vmnet");
     assert!(compiled.success(), "compiling macOS vmnet bridge failed");

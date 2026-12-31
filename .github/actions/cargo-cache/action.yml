@@ -9,7 +9,7 @@ description: >-
   files' dates, so without the dating a fresh checkout rebuilds everything.
 inputs:
   job:
-    description: the job's name, which keys its cache (test, clippy, msrv, s38)
+    description: the job's name, which keys its cache (test, clippy, msrv, s38, build-TARGET)
     required: true
   toolchain:
     description: the toolchain's cache key (dtolnay/rust-toolchain's cachekey output)
@@ -23,7 +23,7 @@ runs:
   using: composite
   steps:
     - if: inputs.save != 'false'
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -34,7 +34,7 @@ runs:
           cargo-${{ inputs.job }}-${{ inputs.toolchain }}-${{ hashFiles('crates/Cargo.lock') }}-
           cargo-${{ inputs.job }}-${{ inputs.toolchain }}-
     - if: inputs.save == 'false'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: |
           ~/.cargo/registry
@@ -51,7 +51,7 @@ runs:
         now=$(mktemp)
         git ls-tree -r HEAD | sort > "$now"
         if [ -s "$marker" ]; then
-          git ls-files -z | xargs -0 touch -d 2001-01-01
+          git ls-files -z | xargs -0 touch -t 200101010000
           comm -13 <(sort "$marker") "$now" | cut -f2 > "$now.changed"
           while IFS= read -r path; do touch -- "$path"; done < "$now.changed"
           echo "the cache's build saw $(wc -l < "$marker") tracked files; $(wc -l < "$now.changed") differ or are new and are built"

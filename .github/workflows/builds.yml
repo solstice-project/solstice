@@ -1,0 +1,150 @@
+name: builds
+
+# The automated builds (docs/automated-builds.md): a push to main that changes the programs builds
+# them for each host and publishes the archives as the prerelease `latest`, whose tag moves to the
+# commit they were built from.  A pull request that changes the build itself builds the archives
+# and publishes nothing.  By hand, from the Actions tab, a run on main also publishes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.gitattributes'
+      - '.github/workflows/builds.yml'
+      - '.github/actions/cargo-cache/**'
+      - 'scripts/package-build.sh'
+      - 'crates/**'
+      - 'LICENSE'
+      - 'NOTICE'
+  pull_request:
+    paths:
+      - '.gitattributes'
+      - '.github/workflows/builds.yml'
+      - '.github/actions/cargo-cache/**'
+      - 'scripts/package-build.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# On main one run finishes before the next starts, so a publish is never cut short and an older
+# build never replaces a newer one; of the runs that wait, GitHub keeps the newest.
+concurrency:
+  group: builds-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      # One host's failure does not hide another's; `publish` needs them all.
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          # GitHub has no ppc64le runner: a cross build, whose program qemu starts.
+          - { name: linux-ppc64le, os: ubuntu-24.04, target: powerpc64le-unknown-linux-gnu,
+              emulator: qemu-ppc64le -L /usr/powerpc64le-linux-gnu }
+          # A cross build on an Intel Mac: GitHub's Apple silicon runners can be too busy to take
+          # the job.  The Intel host cannot start the program, so its form is checked instead.
+          - { name: macos-aarch64, os: macos-26-intel, target: aarch64-apple-darwin }
+          - { name: macos-x86_64, os: macos-26-intel, target: x86_64-apple-darwin }
+          # The C runtime is linked in, so the programs need no Visual C++ redistributable.
+          - { name: windows-x86_64, os: windows-2025, target: x86_64-pc-windows-msvc,
+              rustflags: -Ctarget-feature=+crt-static }
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Read for the ppc64le target only.
+      CARGO_TARGET_POWERPC64LE_UNKNOWN_LINUX_GNU_LINKER: powerpc64le-linux-gnu-gcc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        id: toolchain
+        with:
+          targets: ${{ matrix.target }}
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: build-${{ matrix.name }}
+          toolchain: ${{ steps.toolchain.outputs.cachekey }}
+          save: ${{ github.ref == 'refs/heads/main' }}
+      - name: the cross compiler and the emulator
+        if: matrix.emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-powerpc64le-linux-gnu libc6-dev-ppc64el-cross qemu-user
+      - name: the programs
+        run: |
+          if [ -n "$FLAGS" ]; then export RUSTFLAGS="$FLAGS"; fi
+          cd crates
+          cargo build --release --locked --target "$TARGET" -p solstice -p solstice-as400-panel
+        env:
+          TARGET: ${{ matrix.target }}
+          FLAGS: ${{ matrix.rustflags }}
+      - name: the program starts
+        if: matrix.name != 'macos-aarch64'
+        run: ${{ matrix.emulator }} crates/target/${{ matrix.target }}/release/solstice --version
+      # macOS refuses an arm64 program without a signature; the linker gives it an ad hoc one.
+      - name: the programs are signed arm64 ones
+        if: matrix.name == 'macos-aarch64'
+        run: |
+          for program in solstice solstice-as400-panel; do
+            lipo "crates/target/$TARGET/release/$program" -verify_arch arm64
+            codesign --verify --verbose "crates/target/$TARGET/release/$program"
+          done
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: the archive
+        run: scripts/package-build.sh ${{ matrix.target }} solstice-${{ matrix.name }} dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: solstice-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          # The archives are compressed already.
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: solstice-*
+          merge-multiple: true
+      - name: the checksums and the notes
+        run: |
+          (cd dist && sha256sum solstice-* > SHA256SUMS && cat SHA256SUMS)
+          cat > notes.md <<NOTES
+          The newest build of \`main\`, made automatically from commit $GITHUB_SHA on $(date -u '+%Y-%m-%d %H:%M UTC').
+
+          This build is not a versioned release, and has the latest code on main.
+
+          [How to choose and check a download]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/automated-builds.md)
+          NOTES
+      - name: the tag moves to this commit
+        run: git push --force origin "$GITHUB_SHA:refs/tags/latest"
+      # A prerelease, so a versioned release keeps GitHub's own "Latest" mark.
+      - name: the release takes the new archives
+        run: |
+          title="Latest build (${GITHUB_SHA::12})"
+          if gh release view latest > /dev/null 2>&1; then
+            gh release upload latest dist/* --clobber
+            gh release edit latest --prerelease --title "$title" --notes-file notes.md
+          else
+            gh release create latest dist/* --verify-tag --prerelease --title "$title" --notes-file notes.md
+          fi

@@ -916,7 +916,9 @@ pub(crate) fn power_up(req: &BootRequest, s: Session, media: Media) -> Result<Ch
     if let Err(why) = chassis.start_cisc(&req.ipl, media, req.panel) {
         return Err(chassis.refused(why));
     }
-    start_console(&mut chassis);
+    if let Err(why) = start_console(&mut chassis) {
+        return Err(chassis.refused(why));
+    }
     if let Err(why) = start_twinax_terminals(&mut chassis) {
         return Err(chassis.refused(Refused(why)));
     }
@@ -1145,9 +1147,10 @@ struct Laps<'a> {
 
 /// The display stations' TN5250 listeners (`Chassis::listen`, the RISC machine's), each
 /// station the model the chassis declares: the console's, the workstation function's one
-/// display, gets the panels the operator log names.  A port this host cannot bind is said;
-/// the run goes on without the listener.
-pub(crate) fn start_console(chassis: &mut Chassis) {
+/// display, gets the panels the operator log names.  A port this host cannot bind is refused
+/// by name, as the RISC machine's is: a run with no console listener reaches Sign On
+/// that no client can reach, and cannot be powered down from it.
+pub(crate) fn start_console(chassis: &mut Chassis) -> Result<(), Refused> {
     let models: std::collections::BTreeMap<Lu, &'static solstice_devices::stations::StationModel> = chassis
         .config
         .sorted_stations()
@@ -1155,7 +1158,7 @@ pub(crate) fn start_console(chassis: &mut Chassis) {
         .filter(|st| st.output.is_none())
         .map(|st| (st.lu(), solstice_devices::stations::lookup(&st.ccin, &st.model).unwrap_or(solstice_devices::stations::DEFAULT)))
         .collect();
-    let listened = chassis.listen(&models);
+    chassis.listen(&models)?;
     for con in chassis.consoles.values_mut() {
         match (&con.link, con.listen.as_ref().map(|l| l.port)) {
             (Some(_), Some(port)) => chassis.session.say(&format!("CONSOLE| TN5250 listener for {} on port {port}", con.name)),
@@ -1168,9 +1171,7 @@ pub(crate) fn start_console(chassis: &mut Chassis) {
                 .map(|look| ConsolePanels::new(look, chassis.session.t0, None, chassis.config.log.show_hidden_input));
         }
     }
-    if let Err(why) = listened {
-        chassis.session.say(&format!("CONSOLE| the TN5250 listener did not start: {why}"));
-    }
+    Ok(())
 }
 
 /// Which IPL the machine performs next.
@@ -2622,6 +2623,31 @@ fn report_lines(package: &Path, what: Offline) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A console port another program already holds refuses the run by name, as the RISC
+    /// machine's does, and says nothing of a listener "not declared".
+    #[test]
+    fn a_console_port_this_host_cannot_bind_refuses_the_run() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("solstice-cisc-console-taken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("storage")).unwrap();
+        let mut cfg = config::cisc_chassis(config::CiscModel::DEFAULT);
+        cfg.listen.addresses = vec!["127.0.0.1".parse().unwrap()];
+        cfg.stations.iter_mut().find(|st| st.output.is_none()).unwrap().listen_port = Some(port);
+        let session = crate::session::open_session(&dir, crate::session::TerminalMode::Trace, true, false, Box::new(std::io::sink())).unwrap();
+        let look = ScreenText::from_profile(solstice_media::profile::default()).unwrap();
+        let mut chassis = Chassis::new(cfg, session, "test", look);
+        let why = start_console(&mut chassis).unwrap_err().0;
+        assert!(why.contains(&format!("cannot listen on 127.0.0.1:{port}")), "{why}");
+        assert!(why.contains("[station.\"0.0\"] port"), "{why}");
+        let logs = chassis.session.dir.clone();
+        drop(chassis);
+        let trace = std::fs::read_to_string(logs.join("trace.log")).unwrap();
+        assert!(!trace.contains("no TN5250 listener declared"), "{trace}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_report_name_alone_is_the_report_and_anything_else_the_debuggers_command() {

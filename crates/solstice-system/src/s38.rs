@@ -233,7 +233,9 @@ pub(crate) fn power_up(req: &BootRequest, s: Session, media: Media) -> Result<Ch
     // the console's own protocol for a client announcing it, beside the TN5250 picture: set
     // before the listener opens, so a client that announces it at once is served
     chassis.native_console = Some(native::TERMINAL_TYPE);
-    crate::cisc::start_console(&mut chassis);
+    if let Err(why) = crate::cisc::start_console(&mut chassis) {
+        return Err(chassis.refused(why));
+    }
     // the diskette magazine drive as the machine directory holds it, for media.current
     if req.chassis.machine.image == solstice_environment::cisc::ImageKind::S38 {
         chassis.drive.diskettes = Some(stored(&chassis));

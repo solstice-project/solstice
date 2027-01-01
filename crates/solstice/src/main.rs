@@ -49,21 +49,65 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// `text` has the shape of `like`: a digit where it has `0`, else the same character.
+    fn shaped(text: &str, like: &str) -> bool {
+        text.len() == like.len() && text.bytes().zip(like.bytes()).all(|(t, l)| if l == b'0' { t.is_ascii_digit() } else { t == l })
+    }
+
+    /// Why a build is not one the build script may stamp: a field that is not the one thing it
+    /// says, and so could carry something else.
+    fn refused(b: &Build) -> Option<&'static str> {
+        let hex = |c: u8| c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
+        let path = |word: &str| word.starts_with(['/', '~']) || word.contains('\\');
+        [
+            ("commit", b.commit == "unknown" || (b.commit.len() >= 12 && b.commit.bytes().all(hex))),
+            ("dirty", ["", "+dirty"].contains(&b.dirty.as_str())),
+            // a branch may be named after anyone; git allows none of these in it, and a path has one
+            ("branch", !b.branch.is_empty() && !path(&b.branch) && !b.branch.contains([':', ' '])),
+            ("profile", ["debug", "release"].contains(&b.profile.as_str())),
+            ("built", shaped(&b.built, "0000-00-00T00:00Z")),
+            // the compiler's own words, a distribution's after them
+            ("rustc", b.rustc.strip_prefix("rustc ").is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()))
+                && !b.rustc.split([' ', '(']).any(path)),
+        ]
+        .into_iter()
+        .find_map(|(field, good)| (!good).then_some(field))
+    }
+
     /// The build the program says it came from leaves the host: it must not name the user who
-    /// built it, or the host, or carry a path.
+    /// built it, or the host, or carry a path.  Each field is held to its own shape.  The
+    /// branch and the compiler's version are git's and rustc's own words, so of those only a path
+    /// is refused.  The line is not searched for the names: a user may be called `rust` or `main`.
     #[test]
     fn the_build_names_no_user_no_host_and_no_path() {
         let b = Program.build();
-        assert!(b.rustc.starts_with("rustc "), "{b:?}");
-        assert!(!b.built.is_empty() && b.built != "unknown", "{b:?}");
-        let line = format!("{} {} {} {} {} {}", b.commit, b.dirty, b.branch, b.profile, b.built, b.rustc);
-        let host = solstice_host::user::host_name().unwrap_or_default();
-        for (what, name) in [("user", solstice_host::user::login().unwrap_or_default()), ("host", host)] {
-            assert!(name.len() < 3 || !line.contains(&name), "the build names the {what}: {line}");
-        }
-        let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.display().to_string()));
-        for path in [solstice_host::user::home().map(|h| h.display().to_string()), exe].into_iter().flatten().filter(|p| p.len() > 1) {
-            assert!(!line.contains(&path), "the build carries a path: {line}");
+        assert_eq!(refused(&b), None, "{b:?}");
+    }
+
+    #[test]
+    fn a_build_field_that_carries_something_else_is_refused() {
+        let good = || Build {
+            commit: "9df828a6c0de".into(),
+            dirty: "+dirty".into(),
+            branch: "rust/main".into(),
+            profile: "release".into(),
+            built: "2026-12-24T21:33Z".into(),
+            rustc: "rustc 1.88.0 (6b00bc388 2025-06-23) (Fedora 1.88.0-1.fc42)".into(),
+        };
+        assert_eq!(refused(&good()), None);
+        assert_eq!(refused(&Build { commit: "unknown".into(), dirty: String::new(), branch: "unknown".into(), ..good() }), None);
+        for (field, b) in [
+            ("commit", Build { commit: "9df828a6c0de someone".into(), ..good() }),
+            ("dirty", Build { dirty: "+dirty@myhost".into(), ..good() }),
+            ("branch", Build { branch: "/home/someone/solstice".into(), ..good() }),
+            ("branch", Build { branch: "C:\\solstice".into(), ..good() }),
+            ("profile", Build { profile: "/home/someone/target/release".into(), ..good() }),
+            ("built", Build { built: "2026-12-24T21:33Z by someone".into(), ..good() }),
+            ("built", Build { built: "unknown".into(), ..good() }),
+            ("rustc", Build { rustc: "/home/someone/.cargo/bin/rustc 1.88.0".into(), ..good() }),
+            ("rustc", Build { rustc: "rustc 1.88.0 (/home/someone/rust)".into(), ..good() }),
+        ] {
+            assert_eq!(refused(&b), Some(field), "{b:?}");
         }
     }
 }

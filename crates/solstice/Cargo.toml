@@ -19,8 +19,5 @@ tls = ["solstice-system/tls"]
 [dependencies]
 solstice-system = { path = "../solstice-system", default-features = false }
 
-[dev-dependencies]
-solstice-host = { path = "../solstice-host" }
-
 [build-dependencies]
 solstice-host = { path = "../solstice-host" }

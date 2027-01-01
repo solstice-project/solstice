@@ -934,7 +934,7 @@ server takes active-mode (PORT) transfers; a passive-mode data connection is ref
 
 | where | what you see |
 |---|---|
-| declaration | `[lan] type = "2617-001"` (OS/400 V2: `"2625-001"`), its wire as the RISC port's: `tap = "sol3"` (a Linux TAP interface), a vmnet `mode` (macOS; on Windows the mode's TAP interface), or none ([configuration.md](configuration.md#the-cisc-machine-a-9402-a02)) |
+| declaration | `[lan] type = "2617-001"` (OS/400 V2: `"2625-001"`), its wire as the RISC port's: `tap = "sol3"` (a Linux TAP or FreeBSD tap(4) interface), a vmnet `mode` (macOS; on Windows the mode's TAP interface), or none ([configuration.md](configuration.md#the-cisc-machine-a-9402-a02)) |
 | snapshot | `solstice snapshot DIR` keeps the card's port whole, as the RISC port's: a line varied on, TCP/IP started, its SAPs, ARP entries, counters and the requests the system has not completed. `boot --resume` attaches the `[lan] tap` again; a frame on the wire at the snapshot is lost, as on a real cable. |
 | log | `LAN2617` (a 2625: `LAN2625`) before every line of the card. `LAN\|` for its requests and the system's answers. `ACME\|` for the port and its link. `LAN\|` at the boot names the station address and the media byte. `[log] lan_trace` (`--lan-trace`) governs the per-frame lines as it governs the RISC port's: `quiet` (the default) prints the first 8 of each kind and counts the rest, `verbose` prints every one. A line marked `!` (a loss, a refusal) is always printed. |
 | events | the RISC port's LAN events: the wire's reader ended, and the panel's `lan` line (the TAP, the address, the link) |

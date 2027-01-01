@@ -15,7 +15,7 @@
 //! * [`user`]: the user and groups this process runs as, their names, the home directory and
 //!   the host's name.
 //! * [`platform`]: which host this is -- its family and variant -- for a report.
-//! * [`net`]: the LAN port's wire: a Linux TAP interface, macOS vmnet, or none.
+//! * [`net`]: the LAN port's wire: a Linux or FreeBSD TAP interface, macOS vmnet, or none.
 //! * [`display`]: whether a window has a display to go to, and the environment that names one.
 //! * [`dylib`]: a shared library, opened by name, and its functions.
 //! * [`random`]: random bytes, fit for a secret.

@@ -1,0 +1,47 @@
+# V4R5's 2723 LAN adapter on a host TAP wire: an installed system (kept as `os`) IPLs type A in
+# normal, signs on, describes an Ethernet line on the 2723's port (CMN01 on a machine `init` made
+# with the LAN card), varies it on -- the adapter's bring-up sends its test frame over the wire,
+# and fails the line when the link is down -- checks it is VARIED ON, varies it off and powers
+# the system down.
+#
+# Setup, on the host, before the run (the address is the host's; the pack does not use it):
+#   FreeBSD, as root:  sysctl net.link.tap.user_open=1 net.link.tap.up_on_open=1
+#                      ifconfig tap0 create; ifconfig bridge0 create inet 10.99.0.1/24 addm tap0 up
+#                      chown $USER /dev/tap0
+#   Linux:             sudo ip tuntap add dev tap0 mode tap user $USER; sudo ip link set tap0 up
+#   then, with a V4R5 system v4r5-install.pack installed (its kept `os`):
+#       QSECOFR_PW=... solstice-qa run v4r5-lan-wire.pack --from DIR
+#
+# Run twice on FreeBSD: tap(4) takes tap0 down at the first run's end, and the second run's line
+# varies on only with the setup above (up_on_open, the address on the bridge).  A system
+# v4r5-install.pack installs lacks the TCP/IP configuration files in QUSRSYS (ADDTCPIFC refuses
+# for want of them), so TCP/IP is not run here.
+
+release V4R5
+let     QSECOFR_PW = env QSECOFR_PW
+clock   wall
+grace   30s
+chassis lan tap = "tap0"
+
+phase 1 "the 2723's line varied on over the TAP wire"
+  from    os
+  boot    A N
+  budget  30m
+  stall   10m
+  on "Display Messages" key enter
+  step "Sign On" and not "Dedicated Service Tools" 30m
+    field 1 "QSECOFR"; field 2 $QSECOFR_PW; key enter
+  step "AS/400 Main Menu" 5m
+    sleep 20s; fill "Selection or command" "CRTLINETH LIND(ETHLIN) RSRCNAME(CMN01)"; key enter
+  step "AS/400 Main Menu" and "created" 3m
+    sleep 2s; fill "Selection or command" "VRYCFG CFGOBJ(ETHLIN) CFGTYPE(*LIN) STATUS(*ON)"; key enter
+  step "AS/400 Main Menu" and "ETHLIN" 5m
+    sleep 60s; fill "Selection or command" "WRKCFGSTS CFGTYPE(*LIN)"; key enter
+  step "Configuration Status" and "VARIED ON" 3m
+    sleep 2s; key f3
+  step "AS/400 Main Menu" 2m
+    sleep 2s; fill "Selection or command" "VRYCFG CFGOBJ(ETHLIN) CFGTYPE(*LIN) STATUS(*OFF)"; key enter
+  step "AS/400 Main Menu" and "Vary off completed" 5m
+    sleep 10s; fill "Selection or command" "PWRDWNSYS OPTION(*IMMED) RESTART(*NO)"; key enter
+  step src "D9002740" 5m
+  end stop OPERATOR

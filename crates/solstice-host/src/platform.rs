@@ -9,6 +9,7 @@ use crate::os::imp;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Family {
     Linux,
+    FreeBsd,
     MacOs,
     Windows,
     Aix,
@@ -36,6 +37,7 @@ impl Family {
     pub fn name(self) -> &'static str {
         match self {
             Family::Linux => "Linux",
+            Family::FreeBsd => "FreeBSD",
             Family::MacOs => "macOS",
             Family::Windows => "Windows",
             Family::Aix => "AIX",

@@ -660,7 +660,7 @@ impl EthernetConfig {
         } else if wires.contains(&Wire::Tap) {
             let modes = solstice_host::net::tap::carries_modes();
             if e.mode.vmnet() && !modes {
-                return Err(format!("[lan] mode = {:?} needs macOS vmnet; this host uses Linux TAP", e.mode.name()));
+                return Err(format!("[lan] mode = {:?} needs macOS vmnet; this host's wire is a TAP interface ([lan] tap)", e.mode.name()));
             }
             // A mode is a TAP interface set up once for it, where the host makes the modes so
             // (Windows): the one the declaration names, else the default's.

@@ -237,7 +237,7 @@ fn a_library_is_named_as_its_family_names_it_and_a_missing_one_is_named_back() {
     use crate::platform::Family;
     let gtk: Vec<String> = [("gtk-4", 1), ("cairo", 2), ("gio-2.0", 0)].iter().map(|(b, m)| versioned(b, *m)).collect();
     let want: [&str; 3] = match crate::platform::current().family {
-        Family::Linux | Family::Aix => ["libgtk-4.so.1", "libcairo.so.2", "libgio-2.0.so.0"],
+        Family::Linux | Family::FreeBsd | Family::Aix => ["libgtk-4.so.1", "libcairo.so.2", "libgio-2.0.so.0"],
         Family::MacOs => ["libgtk-4.1.dylib", "libcairo.2.dylib", "libgio-2.0.0.dylib"],
         Family::Windows => ["libgtk-4-1.dll", "libcairo-2.dll", "libgio-2.0-0.dll"],
     };

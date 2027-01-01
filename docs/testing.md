@@ -39,6 +39,7 @@ A pack run needs a Unix host.
 | host | |
 |---|---|
 | **Linux** | everything, `--isolate` among it.  The packs are written and run here |
+| **FreeBSD** | Run one pack at a time.  `--isolate` is unavailable because bubblewrap requires Linux.  Pack runs on FreeBSD have not been measured. |
 | **macOS** | one run at a time.  There is no `bwrap`, so `--isolate` is not available; the stop a pack's step and Ctrl-C send is a signal, and the shared media cache is a link, which macOS has.  Measured: the V4R4, V4R5 and V5R2 (810, hardware environment) install packs pass on an aarch64 Mac |
 | **Windows** | pack runs are not supported.  `--isolate` has no equivalent a user can make, a run is stopped through a process group `solstice-qa` does not yet make, and the media cache is a link that needs Developer Mode.  The machine itself runs there; only the runner does not |
 | **AIX, IBM i (PASE)** | the program runs and installs, but a pack run there is subject to the toolchain's caveats (see the README); it has not been measured |

@@ -1,6 +1,6 @@
 //! A TAP interface of the host's kernel: attached (it exists) or made for the run, its frames
-//! read and written through one descriptor.  Linux's TUN/TAP driver carries it; on any other
-//! host [`open`] refuses, saying so.  Every refusal says what failed, why, and what to do.
+//! read and written through one descriptor.  Linux's TUN/TAP driver and FreeBSD's tap(4) carry
+//! it; on any other host [`open`] refuses, saying so.  Every refusal says what failed, why, and what to do.
 
 use super::{Address, EthernetPort, Waker};
 use crate::os::imp;

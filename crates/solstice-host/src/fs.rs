@@ -44,7 +44,7 @@ impl LockAttempt {
 }
 
 /// Whether two opens of one file in this process exclude each other's lock: true where the
-/// lock is the open file's (Linux, macOS), false where it is the process's (AIX, whose `flock`
+/// lock is the open file's (Linux, FreeBSD, macOS), false where it is the process's (AIX, whose `flock`
 /// is `fcntl`'s record lock).
 pub fn locks_exclude_within_process() -> bool {
     imp::fs::LOCKS_EXCLUDE_WITHIN_PROCESS

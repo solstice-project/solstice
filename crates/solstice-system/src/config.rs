@@ -891,7 +891,7 @@ impl LanTrace {
 /// `[lan] mode`: what the LAN port's wire is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum LanMode {
-    /// No vmnet mode (the file writes ""): the Linux TAP interface `tap` names, or no wire when
+    /// No vmnet mode (the file writes ""): the TAP interface `tap` names (Linux, FreeBSD), or no wire when
     /// it names none.
     #[default]
     Tap,
@@ -2134,8 +2134,8 @@ pub static FIELDS: [Field; 101] = [
     f("tape", "type", REQUIRED, "the tape unit's type (\"6380-001\"; \"-001\" is a blank CCIN, as the reference 9401-150 reports its tape unit)"),
     f("tape", "serial", "\"3000001\"", "its serial"),
     f("lan", "type", REQUIRED, "the LAN card's type (\"2723-001\"): the adapter and its port, two resources of one card; \"2617-001\", a LAN IOP of its own (a CISC model's LAN card; on a RISC model under the hardware environment); \"2625-001\", OS/400 V2's LAN IOP (a CISC model only)"),
-    f("lan", "tap", "\"\"", "Linux TAP interface; required without a vmnet mode. Empty gives the guest port no wire"),
-    f("lan", "create", "false", "make the TAP interface at power-on and remove it at the stop (needs CAP_NET_ADMIN); false = attach to one that exists"),
+    f("lan", "tap", "\"\"", "Linux TAP or FreeBSD tap(4) interface; required without a vmnet mode. Empty gives the guest port no wire"),
+    f("lan", "create", "false", "make the TAP interface at power-on and remove it at the stop (needs CAP_NET_ADMIN; on FreeBSD root, and a name tapN); false = attach to one that exists"),
     f("lan", "mode", "\"\"", "macOS vmnet mode: shared NAT by default, host-only, bridged or none; omitted with no tap means shared on macOS"),
     f("lan", "interface", "\"\"", "physical host interface, required in bridged mode (for example en0)"),
     f("lan", "network_id", "\"\"", "UUID of an isolated host-only network; the same ID joins its other guests"),
@@ -2143,7 +2143,7 @@ pub static FIELDS: [Field; 101] = [
     f("lan", "dhcp_end", "\"\"", "last address in vmnet's DHCP pool; shared mode's static guest address must be above it"),
     f("lan", "gateway", "\"\"", "the physical network's gateway in bridged mode, for OS/400"),
     f("lan", "dns", "\"\"", "DNS server to configure in OS/400; optional when name lookup is not needed"),
-    f("lan", "host_address", "\"\"", "Linux TAP host address with create; macOS shared/host-only host address and prefix (\"192.168.251.1/24\")"),
+    f("lan", "host_address", "\"\"", "Linux or FreeBSD TAP host address with create; macOS shared/host-only host address and prefix (\"192.168.251.1/24\")"),
     f("lan", "mac", "\"\"", "the adapter's address, six hex bytes separated by colons; \"\" = the system unique ID's six bytes with the locally-administered bit set, or 02:00:35:27:23:01 when the service processor holds no ID"),
     fc("lan", "code", "\"stand-in\"", &LAN_CODES, "whose code a 2617 LAN IOP runs: stand-in = the emulator's own port in the card's place; own = the card's own code on the card's processor, its ROM taken from the user's V3R2 install tape (`init --lan-code-from TAP` fetches it and sets this)"),
     f("lan", "serial", "\"\"", "the card's serial: seven characters, optionally after a plant and a dash (\"10-4000000\")"),

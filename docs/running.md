@@ -441,7 +441,7 @@ solstice config mymachine --remove-printer 3.0
 | `--tape TAP` | the cartridge in the tape unit at power-on: a SIMH-format tape image (`.tap`), or an AWSTAPE one (`.aws`: the name decides), for a machine that declares a tape unit, by path or by URL.  The unit writes through to the file; a file you cannot write is a write-protected cartridge.  A cartridge named by URL is fetched once into the machine's cache, as a disc is, and is write-protected: the copy stays what the URL served. |
 | `--stop N` | stop after N instructions (default: no limit). |
 | `--terminal operator\|trace` | what the terminal shows: the operator log (default) or every line. |
-| `--no-panel` | open no front panel window.  By default the window opens whenever a display is reachable (on Linux, `DISPLAY` or `WAYLAND_DISPLAY` set; on Windows and macOS, always; never on AIX and IBM i, where the panel is the terminal's); the panel is served on the control port (named in `control.port` in the session) either way. |
+| `--no-panel` | open no front panel window.  By default the window opens whenever a display is reachable (on Linux and FreeBSD, `DISPLAY` or `WAYLAND_DISPLAY` set; on Windows and macOS, always; never on AIX and IBM i, where the panel is the terminal's); the panel is served on the control port (named in `control.port` in the session) either way. |
 | `--log-level quiet\|verbose` | the logs' volume (`[log] level`). |
 | `--no-wall-clock` | operator log lines without the local date and time (`[log] wall_clock = false`); `--wall-clock` puts it back. |
 | `--trace` | `trace.log` takes the run's trace lines (`[log] trace = true`).  Tracing is opt-in: by default, and with `--no-trace`, `trace.log` holds only a line saying it is off, then the stop's dump and STOP block, written as the run ends. |
@@ -614,7 +614,7 @@ outlive every run.  Each run of it -- from `boot` or `plugin` until the process 
 | `printers/P.S/` | the machine's | each job the printer at P.S printed. |
 | `.lock` | the machine's | held while a session runs, naming its process. |
 | `sessions/<stamp>/` | a session's | one run of the machine; `<stamp>` is the time it started (`2026-10-10T18-10-22`; `-2`, `-3` after it for a second session within the same second).  It holds the files below. |
-| `sessions/current` | | the session in progress, else the last one: what `panel`, `media`, `snapshot`, `panic` and `info` find the control port through.  On Linux, macOS and AIX it is a link, and from a shell `DIR/sessions/current/operator.log` is always the current log.  On Windows it is a file whose one line is the session's name (`2026-10-10T18-10-22`), as git's `HEAD` is a file naming its branch: a link there needs a right a user mostly lacks, and a file is read and replaced the same way on every host.  There, `DIR\sessions\<that name>\operator.log` is the log.  The paths through `sessions/current/` this guide gives are a Unix host's. |
+| `sessions/current` | | the session in progress, else the last one: what `panel`, `media`, `snapshot`, `panic` and `info` find the control port through.  On Linux, FreeBSD, macOS and AIX it is a link, and from a shell `DIR/sessions/current/operator.log` is always the current log.  On Windows it is a file whose one line is the session's name (`2026-10-10T18-10-22`), as git's `HEAD` is a file naming its branch: a link there needs a right a user mostly lacks, and a file is read and replaced the same way on every host.  There, `DIR\sessions\<that name>\operator.log` is the log.  The paths through `sessions/current/` this guide gives are a Unix host's. |
 | `operator.log` | a session's | the operator's view: the run header, one line per event (SRC, CONSOLE, OPERATOR, TWINAX, PRINTER, LAN, RUN), and the STOP block last.  The terminal shows it too.  An event's line begins with the local date and time of the event, the seconds since the run started and the instruction count (below). |
 | `trace.log` | a session's | everything the machine and its devices print, the events interleaved (prefixed `»`), the end-of-run reports, and the STOP block last.  Only with `[log] trace = true` or `--trace`: tracing is opt-in, and by default the file holds only a line saying it is off, then the stop's dump and the STOP block as the run ends. |
 | `events.jsonl` | a session's | the events, one JSON object per line: the seconds since the run started (`wall`), the instruction count (`step`), the kind, the text, the source. |
@@ -798,7 +798,7 @@ printer -- its address, device and output folder, its lamp lit while a writer ho
 ## A network for the system
 
 A machine that declares the 2723 LAN card (`[lan]`, or on Linux `init --ethernet TAP`) gives the system a
-LAN line. On Linux, `[lan] tap` connects the port to a host TAP interface (configuration.md,
+LAN line. On Linux and FreeBSD, `[lan] tap` connects the port to a host TAP interface (configuration.md,
 [The LAN port](configuration.md#the-lan-port)).  The host then reaches the system over that
 interface as it would reach any host on the segment.  Measured on V4R5 and V4R4.
 
@@ -821,6 +821,34 @@ sudo capsh --caps="cap_net_admin+eip cap_setpcap,cap_setuid,cap_setgid+ep" \
     -- -c "solstice boot mymachine --ipl A --keyswitch N"
 ```
 
+**FreeBSD: the host's side.**  The wire is a tap(4) interface.  tap(4) takes the interface down
+and drops its addresses each time its device closes -- each time the machine stops -- so the
+host's address goes on a bridge the tap interface is a member of, and the driver brings the tap
+up again when the machine opens it.  Make them once, as root, and the machine attaches as your
+user:
+
+```sh
+sysctl net.link.tap.user_open=1 net.link.tap.up_on_open=1
+ifconfig tap0 create
+ifconfig bridge0 create inet 10.99.0.1/24 addm tap0 up      # the host's address on the segment
+chown $USER /dev/tap0
+```
+
+with `[lan] tap = "tap0"`.  To keep it across reboots, put both sysctls in `/etc/sysctl.conf`,
+`cloned_interfaces="tap0 bridge0"` and `ifconfig_bridge0="inet 10.99.0.1/24 addm tap0 up"` in
+`/etc/rc.conf`, and give the device to the user with a devfs.rules(5) rule.  An address put on
+the tap interface itself is gone after the first run, and the next run's line fails at its
+bring-up with the link down, the cause and the fix in the operator log.  A machine run as root
+can make its own (`create = true`, `host_address`, a name `tapN`), removed when it stops.  A
+refusal names its cause and the fix as on Linux: the sysctl at 0, the device not the user's, the
+device open in another process (`fstat /dev/tap0` names it), a TUN interface, or an interface
+that is no tap (a bridge: make a tap and `ifconfig bridge0 addm tap1`).
+
+Measured under FreeBSD 15.2 (arm64): a V5R4 system with TCP/IP configured on its 2723's line
+answers the host's ping, Telnet and FTP (passive and active, a 4 MB file both ways), and taking
+the tap interface down and up is told as the link going down and coming back; on V4R5 the line
+varies on and off over the wire, run after run (`qa/packs/v4r5-lan-wire.pack`).
+
 At attach the trace names the port's wire, and says when the interface is down, so a
 system whose frames go nowhere is seen before its line varies on; it names the adapter's
 address and where it came from too (`-- BUS: the LAN port's wire: tap sol0 (attached; the
@@ -838,7 +866,7 @@ the port varies on with no wire. A Linux TAP declaration needs Linux; macOS uses
 
 | Cause | The line says | Fix |
 |---|---|---|
-| Not Linux (macOS, Windows, a BSD) | this host cannot attach a Linux TAP interface | on macOS, choose a vmnet mode in `[lan]`; otherwise use Linux or `tap = ""` |
+| Not Linux or FreeBSD (macOS, Windows, another BSD) | this host cannot attach a Linux TAP interface | on macOS, choose a vmnet mode in `[lan]`; otherwise use Linux, FreeBSD or `tap = ""` |
 | `create = true` without CAP_NET_ADMIN | cannot make it: making an interface needs CAP_NET_ADMIN | make it once (`sudo ip tuntap add dev sol0 mode tap user $USER`) and set `create = false`, or run under the `capsh` line above |
 | No such interface (`create = false`) | no such interface -- make it once | `sudo ip tuntap add dev sol0 mode tap user $USER; sudo ip link set sol0 up` |
 | Another user's TAP interface | it belongs to root (uid 0), not to you | `sudo ip tuntap del dev sol0 mode tap`, then add it again with `user $USER` |
@@ -1096,7 +1124,7 @@ the panel, the window and the commands are its clients, and so may any program b
 only while a run holds the machine's `.lock`, so it then says no machine is running, whatever
 has since taken the port.
 `boot` opens the panel's window whenever a display is reachable (`DISPLAY` or `WAYLAND_DISPLAY`
-set on Linux; always on Windows and macOS; never on AIX and IBM i) and closes it when the run ends; what the window says (GTK's warnings among it) goes to
+set on Linux and FreeBSD; always on Windows and macOS; never on AIX and IBM i) and closes it when the run ends; what the window says (GTK's warnings among it) goes to
 `window.log` in the session, and `--no-panel` opens none.
 `pluginpanel` draws the panel in its own terminal ([above](#solstice-boot)).  To watch a machine
 that is already running:
@@ -1275,9 +1303,10 @@ meters falling to zero, until it is closed.  `--png FILE` writes one frame of th
 PNG file, with no display.
 
 The window is the host's GTK 4 (4.10 or later) and cairo, found when it is asked for: the
-program needs neither to build or to run otherwise, and says so when they are missing (Debian
-and Ubuntu: `apt install libgtk-4-1`; Windows: MSYS2's `mingw-w64-x86_64-gtk4`, its `bin` on
-the search path; macOS: Homebrew's, `brew install gtk4`).  `--png` needs only cairo.  console.md
+program needs neither to build or to run otherwise, and says so when they are missing.
+Install GTK 4 with `pkg install gtk4` on FreeBSD, `apt install libgtk-4-1` on Debian and Ubuntu,
+or `brew install gtk4` on macOS.  On Windows install MSYS2's `mingw-w64-x86_64-gtk4` and put
+its `bin` on the search path.  `--png` needs only cairo.  console.md
 describes what the panel shows.
 
 **On macOS** the libraries are Homebrew's.  The loader does not search Homebrew's directory for

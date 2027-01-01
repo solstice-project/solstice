@@ -1,5 +1,5 @@
 //! The network: the wire the LAN port's frames go to and come from, and the host's ways of
-//! carrying it.  A host has the wires its family has -- Linux a TAP interface ([`tap`]), macOS
+//! carrying it.  A host has the wires its family has -- Linux and FreeBSD a TAP interface ([`tap`]), macOS
 //! vmnet ([`vmnet`]) -- or none, and [`wires`] says which.  On a host without one, a request
 //! for it is refused in words that say so; a host with no wire at all says what would give it
 //! one ([`no_network`]).
@@ -164,7 +164,7 @@ pub fn padded(frame: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
 /// A way the host carries the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wire {
-    /// A TAP interface of the host's kernel: Linux's TUN/TAP driver.
+    /// A TAP interface of the host's kernel: Linux's TUN/TAP driver, FreeBSD's tap(4).
     Tap,
     /// Apple's vmnet: shared NAT, host-only or bridged.
     Vmnet,

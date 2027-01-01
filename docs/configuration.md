@@ -318,7 +318,7 @@ three `CMB02`, `LIN01` and `LIN011` on an A02. An
 Ethernet line description on the port (`CRTLINETH ... RSRCNAME(LIN011)`) varies on to the port.
 The port's station address is `[lan] mac`, else the one the system unique ID gives, else the
 default, as the RISC port's. The port's wire is the host's, declared and opened as the RISC port's
-([The LAN port](#the-lan-port)): a TAP interface, `tap` (Linux; attached, or made with `create`), a
+([The LAN port](#the-lan-port)): a TAP interface, `tap` (Linux, FreeBSD; attached, or made with `create`), a
 vmnet mode (`mode = "shared"`, `"host-only"`, `"bridged"`; macOS, under `sudo`; on Windows a mode is
 its TAP interface), or none. What the port answers is in [impi.md](impi.md#the-2617-lan-iop).
 V2R1 knows no 2617: on a D02 running V2R1, `[lan] type = "2625-001"` declares its Ethernet
@@ -1037,6 +1037,28 @@ On Windows the port's wire is a TAP-Windows6 adapter, `[lan] tap`, and the modes
 `host-only`, `bridged`) are Windows' own networks around one (`solstice0` unless `[lan] tap` names
 another), set up once by an administrator: [The LAN port on Windows](windows-networking.md).
 
+On FreeBSD the port's wire is a tap(4) interface, `[lan] tap`, attached or made as on Linux.
+Its control device is `/dev/<name>` (a renamed interface's is the link devfs makes to its
+`/dev/tapN`), opened by one process at a time.  Attaching as a user other than root needs the
+interface made once, `net.link.tap.user_open` set and the device given to that user.  tap(4)
+takes the interface down, and drops its addresses, at each last close of its device -- every
+time the machine stops -- so set `net.link.tap.up_on_open`, which brings it up at the next open,
+and keep the host's address on a bridge the tap interface is a member of:
+
+```sh
+# as root
+sysctl net.link.tap.user_open=1 net.link.tap.up_on_open=1   # and in /etc/sysctl.conf
+ifconfig tap0 create                                         # cloned_interfaces="tap0 bridge0"
+ifconfig bridge0 create inet 10.99.0.1/24 addm tap0 up       #   and ifconfig_bridge0 in /etc/rc.conf
+chown $USER /dev/tap0                                        # a devfs.rules(5) rule keeps it
+```
+
+`create = true` makes the interface by opening its device, so it needs root and a name `tapN`;
+the machine marks it transient, and it is destroyed when the machine stops.  The link is the
+interface's flags: `ifconfig tap0 down` takes it down, and a frame the port sends then is dropped
+by the driver and counted as the link down.  An interface cannot be destroyed while the machine
+holds it (`ifconfig tap0 destroy` waits for the machine to stop).
+
 On Linux, the port's wire is a host TAP interface, `[lan] tap`.  With `tap = ""` the port still varies on:
 what the system sends is dropped and nothing arrives.  There are two ways to have the interface:
 
@@ -1217,8 +1239,8 @@ naming it.
 | `[tape]` | `type` | required | the tape unit's type ("6380-001"; "-001" is a blank CCIN, as the reference 9401-150 reports its tape unit) |
 | `[tape]` | `serial` | `"3000001"` | its serial |
 | `[lan]` | `type` | required | the LAN card's type ("2723-001"): the adapter and its port, two resources of one card; "2617-001", a LAN IOP of its own (a CISC model's LAN card; on a RISC model under the hardware environment); "2625-001", OS/400 V2's LAN IOP (a CISC model only) |
-| `[lan]` | `tap` | `""` | Linux TAP interface; required without a vmnet mode. Empty gives the guest port no wire |
-| `[lan]` | `create` | `false` | make the TAP interface at power-on and remove it at the stop (needs CAP_NET_ADMIN); false = attach to one that exists |
+| `[lan]` | `tap` | `""` | Linux TAP or FreeBSD tap(4) interface; required without a vmnet mode. Empty gives the guest port no wire |
+| `[lan]` | `create` | `false` | make the TAP interface at power-on and remove it at the stop (needs CAP_NET_ADMIN; on FreeBSD root, and a name tapN); false = attach to one that exists |
 | `[lan]` | `mode` | `""` | macOS vmnet mode: shared NAT by default, host-only, bridged or none; omitted with no tap means shared on macOS |
 | `[lan]` | `interface` | `""` | physical host interface, required in bridged mode (for example en0) |
 | `[lan]` | `network_id` | `""` | UUID of an isolated host-only network; the same ID joins its other guests |
@@ -1226,7 +1248,7 @@ naming it.
 | `[lan]` | `dhcp_end` | `""` | last address in vmnet's DHCP pool; shared mode's static guest address must be above it |
 | `[lan]` | `gateway` | `""` | the physical network's gateway in bridged mode, for OS/400 |
 | `[lan]` | `dns` | `""` | DNS server to configure in OS/400; optional when name lookup is not needed |
-| `[lan]` | `host_address` | `""` | Linux TAP host address with create; macOS shared/host-only host address and prefix ("192.168.251.1/24") |
+| `[lan]` | `host_address` | `""` | Linux or FreeBSD TAP host address with create; macOS shared/host-only host address and prefix ("192.168.251.1/24") |
 | `[lan]` | `mac` | `""` | the adapter's address, six hex bytes separated by colons; "" = the system unique ID's six bytes with the locally-administered bit set, or 02:00:35:27:23:01 when the service processor holds no ID |
 | `[lan]` | `code` | `"stand-in"` | whose code a 2617 LAN IOP runs: stand-in = the emulator's own port in the card's place; own = the card's own code on the card's processor, its ROM taken from the user's V3R2 install tape (`init --lan-code-from TAP` fetches it and sets this) (stand-in | own) |
 | `[lan]` | `serial` | `""` | the card's serial: seven characters, optionally after a plant and a dash ("10-4000000") |

@@ -7,8 +7,8 @@ use std::fs::File;
 /// Why the host `name` (its family's name) cannot carry a TAP interface, with what to do.
 fn host_support_on(name: &str) -> String {
     format!(
-        "this host is {name}, and the requested wire is a Linux TAP interface: Linux TAP needs Linux -- run the machine on a Linux \
-         host (a Linux VM or WSL 2 will do), or on macOS choose a vmnet mode{NO_WIRE}"
+        "this host is {name}, and the requested wire is a Linux TAP interface: Linux TAP needs Linux (or FreeBSD's tap(4)) -- run the machine \
+         on a Linux host (a Linux VM or WSL 2 will do) or a FreeBSD host, or on macOS choose a vmnet mode{NO_WIRE}"
     )
 }
 

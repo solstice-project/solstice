@@ -424,6 +424,19 @@ fn read_aws_record(f: &mut File, mut at: u64, buf: &mut [u8]) -> io::Result<()> 
     Ok(())
 }
 
+/// The cartridge file after the read-write open `rw`: that file, or, when the
+/// host refused it for any reason, the file opened to read only and the
+/// cartridge write-protected.  A host refuses a read-write open in more ways
+/// than `EACCES`: `EROFS` on a read-only mount and `EOPNOTSUPP` on a GVFS or
+/// SMB share, neither of them `ErrorKind::PermissionDenied`.  When the
+/// file will not open even to read, the read-write error is the one reported.
+fn open_cartridge(rw: io::Result<File>, path: &Path) -> io::Result<(File, bool)> {
+    match rw {
+        Ok(f) => Ok((f, false)),
+        Err(e) => File::open(path).map(|f| (f, true)).map_err(|_| e),
+    }
+}
+
 /// Walk the whole image ([`aws::Walker`]): the index, the offset just past the last record and
 /// the framing.  An empty file is a blank cartridge.
 fn index(path: &Path) -> io::Result<(Vec<Entry>, u64, Framing)> {
@@ -528,11 +541,7 @@ impl TapeUnit for Tape6382 {
         let Some(path) = path else {
             return Ok(()); // unload
         };
-        let (f, protected) = match OpenOptions::new().read(true).write(true).open(path) {
-            Ok(f) => (f, false),
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => (File::open(path)?, true),
-            Err(e) => return Err(e),
-        };
+        let (f, protected) = open_cartridge(OpenOptions::new().read(true).write(true).open(path), path)?;
         let (index, end, framing) = index(path)?;
         self.media = Some(f);
         self.framing = framing;
@@ -1144,6 +1153,27 @@ mod tests {
         assert_eq!(d.read_forward(80).unwrap(), TapeRead::Mark);
         assert_eq!(d.read_forward(80).unwrap(), TapeRead::Mark);
         assert_eq!(d.read_forward(80).unwrap(), TapeRead::EndOfData);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// A host that refuses the read-write open with something other than
+    /// EACCES (GVFS/SMB gives EOPNOTSUPP, a read-only mount EROFS) still
+    /// mounts the cartridge, write-protected; a file that will not open
+    /// at all reports the read-write error.
+    #[test]
+    fn any_refused_read_write_open_falls_back_to_a_protected_read() {
+        let bytes = volume_bytes();
+        let path = fake_tap("eopnotsupp", &bytes);
+        for errno in [95, 30, 13] {
+            let (f, protected) = open_cartridge(Err(io::Error::from_raw_os_error(errno)), &path).unwrap();
+            assert!(protected, "errno {errno}");
+            assert_eq!(f.metadata().unwrap().len(), bytes.len() as u64);
+        }
+        let (_, protected) = open_cartridge(OpenOptions::new().read(true).write(true).open(&path), &path).unwrap();
+        assert!(!protected);
+        let absent = temp_path("absent-rw");
+        let e = open_cartridge(Err(io::Error::from_raw_os_error(95)), &absent).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(95), "the read-write error is the one reported");
         let _ = fs::remove_file(&path);
     }
 

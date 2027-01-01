@@ -155,9 +155,14 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The deepest nesting of arrays and tables a document may have, the JSON reader's limit: deeper
+/// is refused, so a hostile document cannot exhaust the stack of the parser (or of the value's
+/// drop).  The tables a header or a dotted key names count as brackets do.
+pub const DEPTH_MAX: usize = crate::json::DEPTH_MAX;
+
 /// Read a whole document.
 pub fn parse(text: &str) -> Result<Table, Error> {
-    Parser { chars: text.chars().collect(), at: 0, line: 1 }.document()
+    Parser { chars: text.chars().collect(), at: 0, line: 1, depth: 0 }.document()
 }
 
 /// How a table came to be, which decides what may still be added to it.
@@ -175,11 +180,22 @@ struct Parser {
     chars: Vec<char>,
     at: usize,
     line: usize,
+    /// The arrays and tables open at `at`, the document's own table not counted.
+    depth: usize,
 }
 
 impl Parser {
     fn err<T>(&self, message: impl Into<String>) -> Result<T, Error> {
         Err(Error { line: self.line, message: message.into() })
+    }
+
+    /// Go `by` arrays or tables deeper, refused past [`DEPTH_MAX`].
+    fn deepen(&mut self, by: usize) -> Result<(), Error> {
+        if self.depth + by > DEPTH_MAX {
+            return self.err(format!("nested more than {DEPTH_MAX} deep"));
+        }
+        self.depth += by;
+        Ok(())
     }
 
     fn peek(&self) -> Option<char> {
@@ -264,6 +280,8 @@ impl Parser {
                     self.at += if array { 2 } else { 1 };
                     self.skip_blanks();
                     let path = self.key()?;
+                    self.depth = 0;
+                    self.deepen(path.len())?;
                     self.skip_blanks();
                     let close = if array { "]]" } else { "]" };
                     if !self.looking_at(close) {
@@ -282,7 +300,7 @@ impl Parser {
                     }
                     self.at += 1;
                     self.skip_blanks();
-                    let value = self.value()?;
+                    let value = self.value_of(&key)?;
                     self.end_of_line()?;
                     let table = match walk(&mut root, &current) {
                         Some(t) => t,
@@ -329,7 +347,26 @@ impl Parser {
         }
     }
 
+    /// The value of `key`, inside the tables the key's dots open.
+    fn value_of(&mut self, key: &[String]) -> Result<Value, Error> {
+        let dots = key.len() - 1;
+        self.deepen(dots)?;
+        let v = self.value()?;
+        self.depth -= dots;
+        Ok(v)
+    }
+
     fn value(&mut self) -> Result<Value, Error> {
+        if matches!(self.peek(), Some('[') | Some('{')) {
+            self.deepen(1)?;
+            let v = self.nested()?;
+            self.depth -= 1;
+            return Ok(v);
+        }
+        self.nested()
+    }
+
+    fn nested(&mut self) -> Result<Value, Error> {
         match self.peek() {
             None => self.err("expected a value, found the end of the document"),
             Some('"') => {
@@ -385,7 +422,7 @@ impl Parser {
                     }
                     self.at += 1;
                     self.skip_blanks();
-                    let value = self.value()?;
+                    let value = self.value_of(&key)?;
                     if let Err(message) = assign(&mut table, &key, value, &mut Vec::new(), &mut made) {
                         return self.err(message);
                     }
@@ -845,5 +882,33 @@ mod tests {
             assert!(e.message.contains(part), "{text:?}: {e}");
             assert_eq!(e.line, line, "{text:?}: {e}");
         }
+    }
+
+    #[test]
+    fn nesting_past_the_limit_is_refused() {
+        let n = DEPTH_MAX;
+        let arrays = |n: usize| format!("a = {}{}\n", "[".repeat(n), "]".repeat(n));
+        let tables = |n: usize| format!("a = {}1{}\n", "{ a = ".repeat(n), " }".repeat(n));
+        let path = |n: usize| vec!["a"; n].join(".");
+        for (what, good, bad) in [
+            ("arrays", arrays(n), arrays(n + 1)),
+            ("inline tables", tables(n), tables(n + 1)),
+            ("a header", format!("[{}]\n", path(n)), format!("[{}]\n", path(n + 1))),
+            ("an array of tables", format!("[[{}]]\n", path(n)), format!("[[{}]]\n", path(n + 1))),
+            ("a dotted key", format!("{} = 1\n", path(n + 1)), format!("{} = 1\n", path(n + 2))),
+            ("a header and arrays", format!("[t]\n{}", arrays(n - 1)), format!("[t]\n{}", arrays(n))),
+            ("dots in an inline table", format!("a = {{ {} = 1 }}\n", path(n)), format!("a = {{ {} = 1 }}\n", path(n + 1))),
+        ] {
+            assert!(parse(&good).is_ok(), "{what}: {:?}", parse(&good));
+            let e = parse(&bad).expect_err(what);
+            assert_eq!(e.message, "nested more than 64 deep", "{what}");
+        }
+        // Side by side is not deeper, and a header starts again from the top.
+        doc(&format!("{0}b{0}[t]\n[u]\n{1}", arrays(n), arrays(n - 1)));
+        // What used to overflow the stack.
+        for open in ["[", "{ a = "] {
+            assert!(parse(&format!("a = {}", open.repeat(300_000))).is_err());
+        }
+        assert!(parse(&format!("{} = 1\n", path(300_000))).is_err());
     }
 }

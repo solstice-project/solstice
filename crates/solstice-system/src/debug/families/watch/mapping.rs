@@ -48,8 +48,8 @@ pub fn reverse_mappings(regs: &Regs, mem: &Memory, lo: u64, hi: u64, cap: usize)
     if sdr1 == 0 {
         return Vec::new();
     }
-    let base = sdr1 & 0xFFFF_FFFF_FFFC_0000;
-    let groups = 1u64 << ((sdr1 & 0x1F) + 18 - 7);
+    let (base, end) = mmu::page_table(sdr1);
+    let groups = (end - base) / 128;
     let forms = mmu::EffectiveForms::of(regs, mem);
     let mut out = Vec::new();
     for g in 0..groups {

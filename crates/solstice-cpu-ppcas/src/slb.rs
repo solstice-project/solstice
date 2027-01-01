@@ -174,8 +174,8 @@ pub struct Segment {
     pub entry: SlbEntry,
 }
 
-/// `ASR[0:51]`: the segment table's real address.
-pub const ASR_STABORG: u64 = !0xFFF;
+/// `ASR[0:51]`: the segment table's real address, 60 bits as [`crate::mmu::page_table`]'s is.
+pub const ASR_STABORG: u64 = 0x0FFF_FFFF_FFFF_F000;
 /// A segment table entry's first doubleword: IBM bit 56, valid.
 pub const STE_V: u64 = 1 << 7;
 /// IBM bit 57: a direct-store segment.

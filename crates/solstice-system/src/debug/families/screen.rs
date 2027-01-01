@@ -994,8 +994,8 @@ pub(crate) fn effective_forms(m: &Machine, real: u64) -> Vec<u64> {
     if sdr1 == 0 {
         return out;
     }
-    let base = sdr1 & 0xFFFF_FFFF_FFFC_0000;
-    let size = (1u64 << ((sdr1 & 0x1F) + 18)).min(TABLE_SCAN_MAX);
+    let (base, end) = solstice_machine_ppcas::cpu::mmu::page_table(sdr1);
+    let size = (end - base).min(TABLE_SCAN_MAX);
     let forms = solstice_machine_ppcas::cpu::mmu::EffectiveForms::of(&m.processor().regs, &m.processor().mem);
     let page = real & RPN;
     let mut at = 0;

@@ -372,9 +372,7 @@ impl Tlb {
     /// The page table's real range `(base, end)` from `SDR1`.
     #[inline(always)]
     pub fn hpt_range(regs: &Regs) -> (u64, u64) {
-        let sdr1 = regs.spr[spr::SDR1 as usize];
-        let base = sdr1 & 0xFFFF_FFFF_FFFC_0000;
-        (base, base + (1u64 << ((sdr1 & 0x1F) + 18)))
+        page_table(regs.spr[spr::SDR1 as usize])
     }
 
     /// A host write landed at `[real, real + len)`: flush if that is inside the page table, and
@@ -608,14 +606,22 @@ pub fn fetch_page(regs: &Regs, tlb: &Tlb, ea: u64) -> Option<(u64, bool)> {
     }
 }
 
+/// The real range `(base, end)` of the page table `sdr1` names: a 60-bit real address, as a real
+/// mode address is, and 2^18 to 2^49 bytes.  The high four bits are ignored, so no sum over the
+/// table wraps, and every reader of the table agrees on where it lies, whatever the guest wrote.
+#[inline(always)]
+pub fn page_table(sdr1: u64) -> (u64, u64) {
+    let base = sdr1 & 0x0FFF_FFFF_FFFC_0000;
+    (base, base + (1u64 << ((sdr1 & 0x1F) + 18)))
+}
+
 /// The page table's base and its group mask from `SDR1`, and the virtual page's abbreviated
 /// virtual page number (VPN bits 0:56) and 39-bit primary hash (Book III 4.5.3: VPN bits 13:51
 /// exclusive-ORed with 23 zero bits and the VPN's low 16 bits).
 #[inline(always)]
 fn table_geometry(regs: &Regs, vpn: u128) -> (u64, u64, u64, u64) {
-    let sdr1 = regs.spr[spr::SDR1 as usize];
-    let base = sdr1 & 0xFFFF_FFFF_FFFC_0000;
-    let group_mask = (1u64 << ((sdr1 & 0x1F) + 18 - 7)) - 1;
+    let (base, end) = Tlb::hpt_range(regs);
+    let group_mask = (end - base) / 128 - 1;
     let avpn = (vpn >> 11) as u64 & PTE_AVPN_MASK;
     let hash = ((vpn >> 16) as u64 & 0x7F_FFFF_FFFF) ^ (vpn as u64 & 0xFFFF);
     (base, group_mask, avpn, hash)
@@ -1743,6 +1749,42 @@ mod tests {
             assert_eq!(pages(&r, &m, (avpn << 7) | PTE_V, hash & 0x7FF), vec![tagged], "tags active: its own address");
         }
         assert_eq!(pages(&r, &m, (avpn << 7) | PTE_V, hash & 0x7FF), Vec::<u64>::new(), "tags active: no segment forms");
+    }
+
+    /// The search and the flush range agree on where the table lies, and no sum wraps, for any
+    /// value of `SDR1` and the ASR.  By values: the CI's profile has no overflow checks.
+    #[test]
+    fn a_table_at_the_top_of_the_address_space_does_not_wrap() {
+        for (sdr1, range) in [
+            (0x0000_0000_0010_0000, (0x10_0000, 0x14_0000)),
+            (0xFFFF_FFFF_FFFC_0000, (0x0FFF_FFFF_FFFC_0000, 0x1000_0000_0000_0000)),
+            (0xFFFF_FFFF_FFFC_0001, (0x0FFF_FFFF_FFFC_0000, 0x1000_0000_0004_0000)),
+            (u64::MAX, (0x0FFF_FFFF_FFFC_0000, 0x1001_FFFF_FFFC_0000)),
+        ] {
+            assert_eq!(page_table(sdr1), range, "{sdr1:#x}");
+            let (mut r, mut m) = setup();
+            r.spr[spr::SDR1 as usize] = sdr1;
+            let mut tlb = Tlb::default();
+            for n in 0..64u64 {
+                let ea = 0x0001_0001_2000_0000 + n * 0x123_4000;
+                let (a, b) = walk(&r, &m, ea).groups;
+                for g in [a, b] {
+                    assert!(range.0 <= g && g + 128 <= range.1, "{sdr1:#x}: group {g:#x} is outside the table");
+                }
+                assert_eq!(translate_cached(&r, &mut m, &mut tlb, ea, Access::Load), Translation::NoPte);
+            }
+            tlb.note_foreign_write(&r, 0x1000, 8);
+            assert_eq!(tlb.flush_foreign, 0);
+            tlb.note_foreign_write(&r, range.1 - 8, 8);
+            assert_eq!(tlb.flush_foreign, 1);
+        }
+        let (mut r, _m) = setup();
+        r.spr[spr::ASR as usize] = u64::MAX;
+        let mut tlb = Tlb::default();
+        tlb.note_foreign_write(&r, 0x1000, 8);
+        assert_eq!(tlb.flush_foreign, 0);
+        tlb.note_foreign_write(&r, 0x0FFF_FFFF_FFFF_FFF8, 8);
+        assert_eq!(tlb.flush_foreign, 1);
     }
 
     #[test]
